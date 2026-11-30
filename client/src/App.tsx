@@ -59,7 +59,7 @@ import { GuideModal } from "./components/GuideModal";
 import { TabItem, LayoutMode, ActivePane, RemoteSession, PendingNewSession } from "./types/session";
 import { startSecondarySession } from "./services/secondarySession";
 
-const DEFAULT_SERVER_URL = "http://183.111.166.141:5963";
+const DEFAULT_SERVER_URL = "";
 const ICE_SERVERS = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
@@ -3960,29 +3960,25 @@ function App() {
                       </button>
                       <button
                         className="btn-main btn-secondary-dark"
-                        style={{ padding: "6px 12px", fontSize: "0.8rem", color: "#a3e635", borderColor: "rgba(163, 230, 53, 0.4)" }}
+                        style={{ padding: "6px 12px", fontSize: "0.8rem" }}
                         onClick={() => {
-                          const url = "http://183.111.166.141:5963";
-                          setServerUrl(url);
-                          localStorage.setItem("synclink_server_url", url);
+                          setServerUrl("http://localhost:5963");
+                          localStorage.setItem("synclink_server_url", "http://localhost:5963");
                         }}
                       >
-                        사내 서버 (183.111.166.141)
-                      </button>
-                      <button className="btn-main btn-secondary-dark" style={{ padding: "6px 12px", fontSize: "0.8rem" }} onClick={() => setServerUrl("http://localhost:5963")}>
                         로컬호스트 (5963)
                       </button>
                       <button
                         className="btn-main btn-secondary-dark"
                         style={{ padding: "6px 12px", fontSize: "0.8rem", color: "#fca5a5" }}
                         onClick={() => {
-                          setServerUrl("http://183.111.166.141:5963");
-                          localStorage.setItem("synclink_server_url", "http://183.111.166.141:5963");
+                          setServerUrl("");
+                          localStorage.removeItem("synclink_server_url");
                           setServerTestResult({ status: "idle", message: "" });
                         }}
-                        title="서버 주소를 사내 기본 서버로 재설정해요"
+                        title="서버 주소 설정을 비우고 직접 입력합니다"
                       >
-                        사내 서버로 초기화
+                        초기화 (직접 입력)
                       </button>
                     </div>
 
@@ -5808,7 +5804,7 @@ function App() {
             </div>
 
             <p style={{ fontSize: "0.85rem", color: "#94a3b8", lineHeight: 1.5, margin: "0 0 18px 0" }}>
-              SyncLink는 기업 보안 및 사설 네트워크 환경에 최적화된 <b>엔터프라이즈 P2P 원격 제어 솔루션</b>입니다. 통신 신호를 중계할 사내 또는 지정 시그널링 서버 주소를 입력해 주십시오.
+              SyncLink는 독립적이고 프라이버시를 존중하는 <b>오픈소스 P2P 원격 제어 솔루션</b>입니다. 중앙 게이트웨이를 강제하지 않으므로, 신호를 중계할 자체 시그널링 서버 또는 로컬 서버 주소를 지정해 주십시오.
             </p>
 
             <form
