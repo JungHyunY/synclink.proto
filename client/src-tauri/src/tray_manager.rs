@@ -8,14 +8,19 @@ pub fn init_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let quit_item = MenuItem::with_id(app, "quit", "SyncLink 완전 종료", true, None::<&str>)?;
     let tray_menu = Menu::with_items(app, &[&show_item, &sep, &quit_item])?;
 
-    let mut builder = TrayIconBuilder::new()
+    let icon = if let Some(icon) = app.default_window_icon() {
+        icon.clone()
+    } else {
+        let img = image::load_from_memory(include_bytes!("../icons/32x32.png"))?.to_rgba8();
+        let (width, height) = img.dimensions();
+        tauri::image::Image::new_owned(img.into_raw(), width, height)
+    };
+
+    let builder = TrayIconBuilder::new()
+        .icon(icon)
         .menu(&tray_menu)
         .show_menu_on_left_click(false)
         .tooltip("SyncLink Enterprise Remote Desktop");
-
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
 
     builder
         .on_menu_event(|app, event| {
