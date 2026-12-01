@@ -3126,16 +3126,16 @@ function App() {
                   type="button"
                   className="nav-item"
                   style={{
-                    background: "rgba(168, 85, 247, 0.12)",
-                    border: "1px solid rgba(168, 85, 247, 0.35)",
-                    color: "#d8b4fe",
+                    background: "rgba(37, 99, 235, 0.08)",
+                    border: "1px solid var(--card-border)",
+                    color: "var(--text-main)",
                     justifyContent: "flex-start",
                     marginTop: "6px",
                   }}
                   onClick={() => openAiAssistant()}
                   title="AI 스마트 클립보드 도우미 열기 (단축키: Ctrl+Space)"
                 >
-                  <Sparkles size={18} color="#c084fc" />
+                  <Sparkles size={18} color="var(--primary)" />
                   <span style={{ fontWeight: 600 }}>AI 클립보드 (Ctrl+Space)</span>
                 </button>
 
@@ -3143,17 +3143,17 @@ function App() {
                   type="button"
                   className="nav-item"
                   style={{
-                    background: "rgba(56, 189, 248, 0.1)",
-                    border: "1px solid rgba(56, 189, 248, 0.3)",
-                    color: "#7dd3fc",
+                    background: "transparent",
+                    border: "1px solid var(--card-border)",
+                    color: "var(--text-muted)",
                     justifyContent: "flex-start",
                     marginTop: "6px",
                   }}
                   onClick={() => setIsGuideModalOpen(true)}
                   title="SyncLink 초기 사용법 및 기능 가이드 열기"
                 >
-                  <HelpCircle size={18} color="#38bdf8" />
-                  <span style={{ fontWeight: 600 }}>사용 가이드</span>
+                  <HelpCircle size={18} color="var(--text-muted)" />
+                  <span style={{ fontWeight: 500 }}>사용 가이드</span>
                 </button>
               </div>
             </div>
@@ -3163,42 +3163,6 @@ function App() {
                 <div className={`status-dot-sm ${isServerConnected ? "online" : "offline"}`} />
                 <span>{isServerConnected ? "시그널링 서버 연결됨" : "시그널링 서버 오프라인"}</span>
               </div>
-
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await invoke("exit_app");
-                  } catch {
-                    try {
-                      await invoke("close_window");
-                    } catch {
-                      const appWindow = getCurrentWebviewWindow();
-                      appWindow.destroy().catch(() => {});
-                    }
-                  }
-                }}
-                className="nav-item"
-                style={{
-                  width: "100%",
-                  marginTop: "8px",
-                  padding: "7px 10px",
-                  fontSize: "0.8rem",
-                  color: "#f87171",
-                  background: "rgba(239, 68, 68, 0.08)",
-                  border: "1px solid rgba(239, 68, 68, 0.2)",
-                  borderRadius: "8px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "6px",
-                  cursor: "pointer",
-                }}
-                title="SyncLink 애플리케이션을 완전히 종료합니다"
-              >
-                <Power size={13} />
-                <span>앱 종료</span>
-              </button>
             </div>
           </div>
 
@@ -3207,91 +3171,55 @@ function App() {
             {/* 탭 1: 원격 접속 (Connect) */}
             {activeTab === "connect" && (
               <div>
-                <div className="content-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px" }}>
+                <div className="content-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
                   <div>
                     <h1 className="content-title">원격 데스크톱 접속</h1>
                     <p className="content-subtitle">접속할 컴퓨터의 9자리 기기 ID와 PIN 비밀번호를 입력해 주세요.</p>
                   </div>
-                  <div style={{ display: "flex", gap: "8px", flexShrink: 0, flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
                     <button
                       type="button"
-                      className="btn-main"
-                      style={{
-                        padding: "8px 14px",
-                        fontSize: "0.85rem",
-                        gap: "6px",
-                        background: "rgba(56, 189, 248, 0.12)",
-                        borderColor: "rgba(56, 189, 248, 0.35)",
-                        color: "#7dd3fc",
-                      }}
-                      onClick={() => setIsGuideModalOpen(true)}
-                      title="SyncLink 초기 사용법 및 기능 가이드 열기"
-                    >
-                      <HelpCircle size={15} color="#38bdf8" />
-                      <span style={{ fontWeight: 600 }}>사용 가이드</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-main"
-                      style={{
-                        padding: "8px 14px",
-                        fontSize: "0.85rem",
-                        gap: "6px",
-                        background: "rgba(168, 85, 247, 0.15)",
-                        borderColor: "rgba(168, 85, 247, 0.4)",
-                        color: "#d8b4fe",
-                      }}
-                      onClick={() => openAiAssistant()}
-                      title="클립보드 텍스트 에러 분석, 코드 변환, 번역 도우미 (단축키: Ctrl+Space)"
-                    >
-                      <Sparkles size={15} color="#c084fc" />
-                      <span style={{ fontWeight: 600 }}>AI 클립보드</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-main"
+                      className="btn-main btn-primary-glow"
                       style={{ padding: "8px 14px", fontSize: "0.85rem", gap: "6px" }}
                       onClick={handleNewConnectionRequest}
                       title="새 세션 연결 탭을 열어 여러 대의 PC를 탭/분할 화면으로 동시에 원격 제어합니다 (단축키: Ctrl+T)"
                     >
                       <Plus size={15} />
-                      <span>+ 새 세션 탭</span>
+                      <span>새 세션 탭</span>
                     </button>
                   </div>
                 </div>
 
-                {/* 🦄 공식 마스코트 싱키(Synci) 웰컴 배너 */}
+                {/* 콤팩트 상태 배너 */}
                 <div
                   className="synci-welcome-banner"
                   style={{
                     display: "flex",
                     alignItems: "center",
-                    gap: "16px",
+                    gap: "12px",
                     background: "var(--card-bg)",
                     border: "1px solid var(--card-border)",
                     borderRadius: "8px",
-                    padding: "14px 18px",
-                    marginBottom: "20px",
-                    position: "relative",
-                    boxShadow: "var(--shadow-lg)",
+                    padding: "10px 14px",
+                    marginBottom: "16px",
                   }}
                 >
                   <img
                     src="/synclink_unicorn.png"
                     alt="SyncLink Mascot"
                     style={{
-                      width: "52px",
-                      height: "52px",
+                      width: "36px",
+                      height: "36px",
                       borderRadius: "8px",
                       objectFit: "cover",
                       border: "1px solid var(--card-border)",
                       flexShrink: 0,
                     }}
                   />
-                  <div style={{ flex: 1 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}>
-                      <span style={{ fontSize: "0.95rem", fontWeight: 700, color: "var(--text-main)" }}>
-                        SyncLink 엔터프라이즈 원격 데스크톱
+                  <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "var(--text-main)" }}>
+                        Yoonikon SyncLink 오픈소스 원격 데스크톱
                       </span>
                       <span
                         style={{
@@ -3299,17 +3227,17 @@ function App() {
                           fontWeight: 600,
                           padding: "2px 6px",
                           borderRadius: "4px",
-                          background: "rgba(37, 99, 235, 0.15)",
-                          color: "var(--primary)",
-                          border: "1px solid rgba(37, 99, 235, 0.3)",
+                          background: "rgba(16, 185, 129, 0.15)",
+                          color: "#10b981",
+                          border: "1px solid rgba(16, 185, 129, 0.3)",
                         }}
                       >
-                        P2P 60FPS Low-Latency
+                        P2P 60FPS
                       </span>
                     </div>
-                    <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--text-muted)", lineHeight: 1.45 }}>
-                      단일 원격 제어뿐만 아니라 <strong>2중 분할 화면(Ctrl+\)</strong>, <strong>KVM Flow</strong>, <strong>AI 클립보드 도우미(Ctrl+Space)</strong>를 지원합니다.
-                    </p>
+                    <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                      2중 분할 (Ctrl+\) · KVM Flow · Multi-Model AI (Ctrl+Space)
+                    </span>
                   </div>
                 </div>
 
@@ -3916,522 +3844,533 @@ function App() {
               <div>
                 <div className="content-header">
                   <h1 className="content-title">시스템 설정</h1>
-                  <p className="content-subtitle">시그널링 서버 주소와 클립보드 동기화 옵션을 관리해요.</p>
+                  <p className="content-subtitle">네트워크 시그널링, 시스템 전원 및 멀티 모델 AI 환경을 구성합니다.</p>
                 </div>
 
-                <div className="glass-card" style={{ maxWidth: "600px" }}>
-                  <div className="input-field-group">
-                    <label className="input-label">시그널링 서버 주소 (Signaling Server URL)</label>
-                    <div className="custom-input-wrapper">
-                      <Wifi className="input-icon-left" size={18} />
-                      <input
-                        className="custom-input mono"
-                        value={showServerUrl ? serverUrl : maskServerUrl(serverUrl)}
-                        onChange={(e) => setServerUrl(e.target.value)}
-                        onFocus={() => setShowServerUrl(true)}
-                        onBlur={() => setShowServerUrl(false)}
-                      />
-                      <button
-                        type="button"
-                        className="btn-icon-only"
-                        style={{ position: "absolute", right: "8px" }}
-                        onClick={() => setShowServerUrl(!showServerUrl)}
-                        title={showServerUrl ? "IP 주소 마스킹하기" : "실제 IP 주소 보기"}
-                      >
-                        {showServerUrl ? <EyeOff size={16} /> : <Eye size={16} />}
-                      </button>
-                    </div>
-                    <div style={{ display: "flex", gap: "8px", marginTop: "4px", flexWrap: "wrap" }}>
-                      <button
-                        className="btn-main btn-secondary-dark"
-                        style={{ padding: "6px 12px", fontSize: "0.8rem", color: "#38bdf8", borderColor: "rgba(56, 189, 248, 0.4)" }}
-                        onClick={() => handleTestServerConnection()}
-                        disabled={serverTestResult.status === "testing"}
-                      >
-                        {serverTestResult.status === "testing" ? (
-                          <>
-                            <RefreshCw size={13} className="spin" style={{ marginRight: "4px" }} />
-                            연결 확인 중...
-                          </>
-                        ) : (
-                          <>
-                            <Zap size={13} style={{ marginRight: "4px" }} />
-                            서버 연결 테스트
-                          </>
-                        )}
-                      </button>
-                      <button
-                        className="btn-main btn-secondary-dark"
-                        style={{ padding: "6px 12px", fontSize: "0.8rem" }}
-                        onClick={() => {
-                          setServerUrl("http://localhost:5963");
-                          localStorage.setItem("synclink_server_url", "http://localhost:5963");
-                        }}
-                      >
-                        로컬호스트 (5963)
-                      </button>
-                      <button
-                        className="btn-main btn-secondary-dark"
-                        style={{ padding: "6px 12px", fontSize: "0.8rem", color: "#fca5a5" }}
-                        onClick={() => {
-                          setServerUrl("");
-                          localStorage.removeItem("synclink_server_url");
-                          setServerTestResult({ status: "idle", message: "" });
-                        }}
-                        title="서버 주소 설정을 비우고 직접 입력합니다"
-                      >
-                        초기화 (직접 입력)
-                      </button>
-                    </div>
+                <div className="card-grid">
+                  {/* 좌측 카드: 네트워크 & 시스템 동작 */}
+                  <div className="glass-card">
+                    <h3 className="card-title" style={{ fontSize: "1rem", marginBottom: "14px" }}>
+                      <Wifi size={18} color="var(--primary)" />
+                      네트워크 및 시스템 동작
+                    </h3>
 
-                    {/* Server Connection Test Diagnostic Card */}
-                    {serverTestResult.status !== "idle" && (
-                      <div
-                        style={{
-                          marginTop: "10px",
-                          padding: "10px 14px",
-                          borderRadius: "8px",
-                          fontSize: "0.82rem",
-                          border:
-                            serverTestResult.status === "success"
-                              ? "1px solid rgba(74, 222, 128, 0.4)"
-                              : serverTestResult.status === "error"
-                              ? "1px solid rgba(248, 113, 113, 0.4)"
-                              : "1px solid rgba(56, 189, 248, 0.4)",
-                          background:
-                            serverTestResult.status === "success"
-                              ? "rgba(34, 197, 94, 0.08)"
-                              : serverTestResult.status === "error"
-                              ? "rgba(239, 68, 68, 0.08)"
-                              : "rgba(56, 189, 248, 0.08)",
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: "bold" }}>
-                          {serverTestResult.status === "testing" && <RefreshCw size={14} className="spin" color="#38bdf8" />}
-                          {serverTestResult.status === "success" && <Check size={14} color="#4ade80" />}
-                          {serverTestResult.status === "error" && <AlertCircle size={14} color="#f87171" />}
-                          <span
-                            style={{
-                              color:
-                                serverTestResult.status === "success"
-                                  ? "#4ade80"
-                                  : serverTestResult.status === "error"
-                                  ? "#f87171"
-                                  : "#38bdf8",
-                            }}
-                          >
-                            {serverTestResult.message}
-                          </span>
-                        </div>
-                        {serverTestResult.details && (
-                          <div style={{ marginTop: "4px", color: "var(--text-muted)", fontSize: "0.78rem", lineHeight: "1.4" }}>
-                            {serverTestResult.details}
-                          </div>
-                        )}
-                        {serverTestResult.status === "error" && (
-                          <div style={{ marginTop: "8px" }}>
-                            <button
-                              type="button"
-                              className="btn-main btn-secondary-dark"
-                              style={{ padding: "4px 10px", fontSize: "0.74rem" }}
-                              onClick={() => invoke("open_permission_settings", { permissionType: "network" })}
-                            >
-                              macOS 로컬 네트워크 권한 설정 열기 🌐
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="input-field-group" style={{ marginTop: "12px" }}>
-                    <label className="input-label">클립보드 동기화</label>
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                      <input
-                        type="checkbox"
-                        id="autoClip"
-                        checked={autoClipboardSync}
-                        onChange={(e) => setAutoClipboardSync(e.target.checked)}
-                        style={{ accentColor: "var(--primary)" }}
-                      />
-                      <label htmlFor="autoClip" style={{ fontSize: "0.9rem", color: "var(--text-main)", cursor: "pointer" }}>
-                        세션 연결 중 텍스트 복사(`Ctrl+C` / `Ctrl+V`)를 자동으로 양방향 동기화해요
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="input-field-group" style={{ marginTop: "12px" }}>
-                    <label className="input-label">무인 원격 접속 상시 대기</label>
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                      <input
-                        type="checkbox"
-                        id="autoStandbySetting"
-                        checked={autoHostStandby}
-                        onChange={(e) => setAutoHostStandby(e.target.checked)}
-                        style={{ accentColor: "var(--primary)" }}
-                      />
-                      <label htmlFor="autoStandbySetting" style={{ fontSize: "0.9rem", color: "var(--text-main)", cursor: "pointer" }}>
-                        앱 실행 시 백그라운드에서 자동으로 호스트 대기 상태를 유지해요 (수동 버튼 클릭 없이 외부 접속 허용)
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="input-field-group" style={{ marginTop: "12px" }}>
-                    <label className="input-label">시스템 시작 시 자동 실행 (부팅 시 자동 시작)</label>
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                      <input
-                        type="checkbox"
-                        id="autoStartSetting"
-                        checked={isAutoStartEnabled}
-                        onChange={(e) => handleToggleAutoStart(e.target.checked)}
-                        style={{ accentColor: "var(--primary)" }}
-                      />
-                      <label htmlFor="autoStartSetting" style={{ fontSize: "0.9rem", color: "var(--text-main)", cursor: "pointer" }}>
-                        컴퓨터를 켤 때 Synclink가 백그라운드에서 자동으로 시작되어 상시 원격 접속이 가능해요
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="input-field-group" style={{ marginTop: "12px" }}>
-                    <label className="input-label">시스템 절전 모드 방지 (Wake Lock)</label>
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                      <input
-                        type="checkbox"
-                        id="preventSleepSetting"
-                        checked={preventSleep}
-                        onChange={(e) => setPreventSleep(e.target.checked)}
-                        style={{ accentColor: "var(--primary)" }}
-                      />
-                      <label htmlFor="preventSleepSetting" style={{ fontSize: "0.9rem", color: "var(--text-main)", cursor: "pointer" }}>
-                        호스트 대기 또는 원격 제어 중 PC 본체가 절전 모드로 들어가지 않도록 유지해요 (해제 시 OS 전원 설정에 따라 절전 진입)
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* 🤖 멀티 모델 AI 스마트 클립보드 설정 (오픈소스 커뮤니티 에디션 전용) */}
-                  <div className="input-field-group" style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid var(--card-border)" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-                      <label className="input-label" style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--text-main)", fontWeight: 700, margin: 0 }}>
-                        <Sparkles size={16} color="var(--primary)" />
-                        AI 스마트 클립보드 (Multi-Model Provider)
-                      </label>
-                      <span
-                        style={{
-                          fontSize: "0.75rem",
-                          padding: "2px 8px",
-                          borderRadius: "4px",
-                          background: (aiProvider === "ollama" || aiApiKey || geminiApiKey) ? "rgba(34, 197, 94, 0.15)" : "rgba(148, 163, 184, 0.15)",
-                          color: (aiProvider === "ollama" || aiApiKey || geminiApiKey) ? "#4ade80" : "var(--text-muted)",
-                          border: (aiProvider === "ollama" || aiApiKey || geminiApiKey) ? "1px solid rgba(74, 222, 128, 0.4)" : "1px solid rgba(148, 163, 184, 0.3)",
-                        }}
-                      >
-                        {aiProvider === "ollama" ? "Ollama 로컬 연결" : (aiApiKey || geminiApiKey) ? `${aiProvider.toUpperCase()} 연결됨` : "미등록"}
-                      </span>
-                    </div>
-
-                    <p style={{ fontSize: "0.8rem", color: "var(--text-muted)", margin: "0 0 12px 0", lineHeight: 1.4 }}>
-                      원격 작업 중 복사(Ctrl+C)한 <b>터미널 에러 해결, 번역, 코드 분석</b>에 사용할 AI 모델 공급자를 선택하세요.
-                    </p>
-
-                    {/* AI Provider Selector Buttons */}
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "6px", marginBottom: "12px" }}>
-                      {[
-                        { id: "gemini", label: "Google Gemini", sub: "Gemini 1.5/2.0" },
-                        { id: "openai", label: "OpenAI / DeepSeek", sub: "GPT-4o, DeepSeek" },
-                        { id: "ollama", label: "Ollama (로컬)", sub: "Llama3, Qwen 무료" },
-                        { id: "claude", label: "Anthropic Claude", sub: "Claude 3.5" },
-                      ].map((p) => (
+                    <div className="input-field-group">
+                      <label className="input-label">시그널링 서버 주소 (Signaling Server URL)</label>
+                      <div className="custom-input-wrapper">
+                        <Wifi className="input-icon-left" size={18} />
+                        <input
+                          className="custom-input mono"
+                          value={showServerUrl ? serverUrl : maskServerUrl(serverUrl)}
+                          onChange={(e) => setServerUrl(e.target.value)}
+                          onFocus={() => setShowServerUrl(true)}
+                          onBlur={() => setShowServerUrl(false)}
+                        />
                         <button
-                          key={p.id}
                           type="button"
+                          className="btn-icon-only"
+                          style={{ position: "absolute", right: "8px" }}
+                          onClick={() => setShowServerUrl(!showServerUrl)}
+                          title={showServerUrl ? "IP 주소 마스킹하기" : "실제 IP 주소 보기"}
+                        >
+                          {showServerUrl ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                      <div style={{ display: "flex", gap: "8px", marginTop: "6px", flexWrap: "wrap" }}>
+                        <button
+                          className="btn-main btn-secondary-dark"
+                          style={{ padding: "6px 12px", fontSize: "0.8rem", color: "#38bdf8", borderColor: "rgba(56, 189, 248, 0.4)" }}
+                          onClick={() => handleTestServerConnection()}
+                          disabled={serverTestResult.status === "testing"}
+                        >
+                          {serverTestResult.status === "testing" ? (
+                            <>
+                              <RefreshCw size={13} className="spin" style={{ marginRight: "4px" }} />
+                              연결 확인 중...
+                            </>
+                          ) : (
+                            <>
+                              <Zap size={13} style={{ marginRight: "4px" }} />
+                              서버 연결 테스트
+                            </>
+                          )}
+                        </button>
+                        <button
+                          className="btn-main btn-secondary-dark"
+                          style={{ padding: "6px 12px", fontSize: "0.8rem" }}
                           onClick={() => {
-                            setAiProvider(p.id as any);
-                            localStorage.setItem("synclink_ai_provider", p.id);
-                          }}
-                          style={{
-                            padding: "8px 6px",
-                            borderRadius: "8px",
-                            border: aiProvider === p.id ? "1.5px solid var(--primary)" : "1px solid var(--card-border)",
-                            background: aiProvider === p.id ? "rgba(37, 99, 235, 0.15)" : "var(--input-bg)",
-                            color: aiProvider === p.id ? "var(--primary)" : "var(--text-main)",
-                            cursor: "pointer",
-                            textAlign: "center",
+                            setServerUrl("http://localhost:5963");
+                            localStorage.setItem("synclink_server_url", "http://localhost:5963");
                           }}
                         >
-                          <div style={{ fontSize: "0.78rem", fontWeight: 700 }}>{p.label}</div>
-                          <div style={{ fontSize: "0.68rem", color: "var(--text-muted)", marginTop: "2px" }}>{p.sub}</div>
+                          로컬호스트 (5963)
                         </button>
-                      ))}
-                    </div>
-
-                    {/* Model Name & Endpoint Inputs */}
-                    <div style={{ display: "grid", gridTemplateColumns: aiProvider === "ollama" || aiProvider === "openai" ? "1fr 1fr" : "1fr", gap: "8px", marginBottom: "8px" }}>
-                      <div>
-                        <label style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "3px", display: "block" }}>
-                          사용할 모델명 (선택 사항)
-                        </label>
-                        <input
-                          type="text"
-                          className="custom-input mono"
-                          placeholder={
-                            aiProvider === "gemini" ? "gemini-1.5-flash (기본값)" :
-                            aiProvider === "openai" ? "gpt-4o-mini 또는 deepseek-chat" :
-                            aiProvider === "ollama" ? "llama3.2 또는 qwen2.5" : "claude-3-5-haiku-20241022"
-                          }
-                          value={aiModel}
-                          onChange={(e) => {
-                            setAiModel(e.target.value);
-                            localStorage.setItem("synclink_ai_model", e.target.value);
+                        <button
+                          className="btn-main btn-secondary-dark"
+                          style={{ padding: "6px 12px", fontSize: "0.8rem", color: "#fca5a5" }}
+                          onClick={() => {
+                            setServerUrl("");
+                            localStorage.removeItem("synclink_server_url");
+                            setServerTestResult({ status: "idle", message: "" });
                           }}
-                          style={{ fontSize: "0.82rem", padding: "6px 10px" }}
-                        />
+                          title="서버 주소 설정을 비우고 직접 입력합니다"
+                        >
+                          초기화 (직접 입력)
+                        </button>
                       </div>
 
-                      {(aiProvider === "ollama" || aiProvider === "openai") && (
+                      {serverTestResult.status !== "idle" && (
+                        <div
+                          style={{
+                            marginTop: "10px",
+                            padding: "10px 14px",
+                            borderRadius: "8px",
+                            fontSize: "0.82rem",
+                            border:
+                              serverTestResult.status === "success"
+                                ? "1px solid rgba(74, 222, 128, 0.4)"
+                                : serverTestResult.status === "error"
+                                ? "1px solid rgba(248, 113, 113, 0.4)"
+                                : "1px solid rgba(56, 189, 248, 0.4)",
+                            background:
+                              serverTestResult.status === "success"
+                                ? "rgba(34, 197, 94, 0.08)"
+                                : serverTestResult.status === "error"
+                                ? "rgba(239, 68, 68, 0.08)"
+                                : "rgba(56, 189, 248, 0.08)",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: "bold" }}>
+                            {serverTestResult.status === "testing" && <RefreshCw size={14} className="spin" color="#38bdf8" />}
+                            {serverTestResult.status === "success" && <Check size={14} color="#4ade80" />}
+                            {serverTestResult.status === "error" && <AlertCircle size={14} color="#f87171" />}
+                            <span
+                              style={{
+                                color:
+                                  serverTestResult.status === "success"
+                                    ? "#4ade80"
+                                    : serverTestResult.status === "error"
+                                    ? "#f87171"
+                                    : "#38bdf8",
+                              }}
+                            >
+                              {serverTestResult.message}
+                            </span>
+                          </div>
+                          {serverTestResult.details && (
+                            <div style={{ marginTop: "4px", color: "var(--text-muted)", fontSize: "0.78rem", lineHeight: "1.4" }}>
+                              {serverTestResult.details}
+                            </div>
+                          )}
+                          {serverTestResult.status === "error" && (
+                            <div style={{ marginTop: "8px" }}>
+                              <button
+                                type="button"
+                                className="btn-main btn-secondary-dark"
+                                style={{ padding: "4px 10px", fontSize: "0.74rem" }}
+                                onClick={() => invoke("open_permission_settings", { permissionType: "network" })}
+                              >
+                                macOS 로컬 네트워크 권한 설정 열기 🌐
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 통일된 토글 스위치 그룹 */}
+                    <div style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid var(--card-border)", display: "flex", flexDirection: "column", gap: "12px" }}>
+                      {[
+                        {
+                          label: "클립보드 자동 동기화",
+                          desc: "세션 연결 중 텍스트 복사(Ctrl+C / Ctrl+V)를 양방향 동기화합니다.",
+                          checked: autoClipboardSync,
+                          onChange: (v: boolean) => setAutoClipboardSync(v),
+                        },
+                        {
+                          label: "무인 원격 접속 상시 대기",
+                          desc: "앱 실행 시 수동 클릭 없이 호스트 대기 상태를 자동 유지합니다.",
+                          checked: autoHostStandby,
+                          onChange: (v: boolean) => setAutoHostStandby(v),
+                        },
+                        {
+                          label: "시스템 시작 시 자동 실행",
+                          desc: "OS 부팅 시 백그라운드에서 SyncLink를 자동으로 시작합니다.",
+                          checked: isAutoStartEnabled,
+                          onChange: (v: boolean) => handleToggleAutoStart(v),
+                        },
+                        {
+                          label: "시스템 절전 모드 방지 (Wake Lock)",
+                          desc: "호스트 대기 중 본체 절전을 차단합니다 (해제 시 OS 설정에 따라 절전).",
+                          checked: preventSleep,
+                          onChange: (v: boolean) => setPreventSleep(v),
+                        },
+                      ].map((item) => (
+                        <div key={item.label} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+                          <div>
+                            <div style={{ fontSize: "0.86rem", fontWeight: 600, color: "var(--text-main)" }}>{item.label}</div>
+                            <div style={{ fontSize: "0.76rem", color: "var(--text-muted)", lineHeight: 1.35, marginTop: "2px" }}>{item.desc}</div>
+                          </div>
+                          <label style={{ position: "relative", display: "inline-block", width: "40px", height: "22px", flexShrink: 0, cursor: "pointer" }}>
+                            <input
+                              type="checkbox"
+                              checked={item.checked}
+                              onChange={(e) => item.onChange(e.target.checked)}
+                              style={{ opacity: 0, width: 0, height: 0 }}
+                            />
+                            <span
+                              style={{
+                                position: "absolute",
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                backgroundColor: item.checked ? "var(--primary)" : "#475569",
+                                transition: "0.2s",
+                                borderRadius: "22px",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  position: "absolute",
+                                  height: "16px",
+                                  width: "16px",
+                                  left: item.checked ? "21px" : "3px",
+                                  bottom: "3px",
+                                  backgroundColor: "#ffffff",
+                                  transition: "0.2s",
+                                  borderRadius: "50%",
+                                }}
+                              />
+                            </span>
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 우측 카드: 멀티 모델 AI, 테마 & 버전 */}
+                  <div className="glass-card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "16px" }}>
+                    <div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                        <h3 className="card-title" style={{ fontSize: "1rem", margin: 0 }}>
+                          <Sparkles size={18} color="var(--primary)" />
+                          AI 스마트 클립보드 (Multi-Model)
+                        </h3>
+                        <span
+                          style={{
+                            fontSize: "0.74rem",
+                            padding: "2px 8px",
+                            borderRadius: "4px",
+                            background: (aiProvider === "ollama" || aiApiKey || geminiApiKey) ? "rgba(34, 197, 94, 0.15)" : "rgba(148, 163, 184, 0.15)",
+                            color: (aiProvider === "ollama" || aiApiKey || geminiApiKey) ? "#4ade80" : "var(--text-muted)",
+                            border: (aiProvider === "ollama" || aiApiKey || geminiApiKey) ? "1px solid rgba(74, 222, 128, 0.4)" : "1px solid rgba(148, 163, 184, 0.3)",
+                          }}
+                        >
+                          {aiProvider === "ollama" ? "Ollama 로컬 연결" : (aiApiKey || geminiApiKey) ? `${aiProvider.toUpperCase()} 연결됨` : "미등록"}
+                        </span>
+                      </div>
+
+                      <p style={{ fontSize: "0.8rem", color: "var(--text-muted)", margin: "0 0 10px 0", lineHeight: 1.4 }}>
+                        터미널 오류 해결, 번역, 코드 분석에 사용할 AI 모델 공급자를 선택하십시오.
+                      </p>
+
+                      {/* AI Provider Selector Buttons */}
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "6px", marginBottom: "10px" }}>
+                        {[
+                          { id: "gemini", label: "Google Gemini", sub: "Gemini 1.5 / 2.0" },
+                          { id: "openai", label: "OpenAI / DeepSeek", sub: "GPT-4o / DeepSeek" },
+                          { id: "ollama", label: "Ollama (로컬)", sub: "Llama3 / Qwen 무료" },
+                          { id: "claude", label: "Anthropic Claude", sub: "Claude 3.5 Haiku" },
+                        ].map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              setAiProvider(p.id as any);
+                              localStorage.setItem("synclink_ai_provider", p.id);
+                            }}
+                            style={{
+                              padding: "8px 10px",
+                              borderRadius: "8px",
+                              border: aiProvider === p.id ? "1.5px solid var(--primary)" : "1px solid var(--card-border)",
+                              background: aiProvider === p.id ? "rgba(37, 99, 235, 0.15)" : "var(--input-bg)",
+                              color: aiProvider === p.id ? "var(--primary)" : "var(--text-main)",
+                              cursor: "pointer",
+                              textAlign: "left",
+                            }}
+                          >
+                            <div style={{ fontSize: "0.78rem", fontWeight: 700 }}>{p.label}</div>
+                            <div style={{ fontSize: "0.68rem", color: "var(--text-muted)", marginTop: "2px" }}>{p.sub}</div>
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Model Name & Endpoint Inputs */}
+                      <div style={{ display: "grid", gridTemplateColumns: aiProvider === "ollama" || aiProvider === "openai" ? "1fr 1fr" : "1fr", gap: "8px", marginBottom: "8px" }}>
                         <div>
-                          <label style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "3px", display: "block" }}>
-                            {aiProvider === "ollama" ? "Ollama 엔드포인트 URL" : "Custom Base URL (DeepSeek 등)"}
+                          <label style={{ fontSize: "0.74rem", color: "var(--text-muted)", marginBottom: "3px", display: "block" }}>
+                            모델명 (선택 사항)
                           </label>
                           <input
                             type="text"
                             className="custom-input mono"
-                            placeholder={aiProvider === "ollama" ? "http://localhost:11434" : "https://api.openai.com/v1"}
-                            value={aiEndpoint}
+                            placeholder={
+                              aiProvider === "gemini" ? "gemini-1.5-flash" :
+                              aiProvider === "openai" ? "gpt-4o-mini / deepseek-chat" :
+                              aiProvider === "ollama" ? "llama3.2 / qwen2.5" : "claude-3-5-haiku-20241022"
+                            }
+                            value={aiModel}
                             onChange={(e) => {
-                              setAiEndpoint(e.target.value);
-                              localStorage.setItem("synclink_ai_endpoint", e.target.value);
+                              setAiModel(e.target.value);
+                              localStorage.setItem("synclink_ai_model", e.target.value);
                             }}
                             style={{ fontSize: "0.82rem", padding: "6px 10px" }}
                           />
                         </div>
-                      )}
-                    </div>
 
-                    {/* API Key Input */}
-                    {aiProvider !== "ollama" ? (
-                      <div style={{ display: "flex", gap: "8px" }}>
-                        <input
-                          type="password"
-                          className="custom-input mono"
-                          placeholder={`${aiProvider.toUpperCase()} API Key 입력`}
-                          value={aiApiKey || (aiProvider === "gemini" ? geminiApiKey : "")}
-                          onChange={(e) => {
-                            setAiApiKey(e.target.value);
-                            if (aiProvider === "gemini") setGeminiApiKey(e.target.value);
-                          }}
-                          id="multiAiApiKeyInput"
-                          style={{ flex: 1, fontSize: "0.85rem" }}
-                        />
-                        <button
-                          type="button"
-                          className="btn-main"
-                          style={{
-                            padding: "8px 16px",
-                            fontSize: "0.85rem",
-                            background: "var(--input-bg)",
-                            border: "1px solid var(--card-border)",
-                            color: "var(--text-main)",
-                          }}
-                          onClick={() => {
-                            const val = (aiApiKey || geminiApiKey).trim();
-                            localStorage.setItem("synclink_ai_api_key", val);
-                            if (aiProvider === "gemini") localStorage.setItem("synclink_gemini_api_key", val);
-                            showDialog({
-                              type: "success",
-                              title: "AI 설정 저장 완료",
-                              message: val
-                                ? `${aiProvider.toUpperCase()} 설정이 안전하게 저장되었습니다! 이제 AI 클립보드를 자유롭게 사용할 수 있습니다.`
-                                : "API 키가 삭제되었습니다.",
-                            });
-                          }}
-                        >
-                          저장
-                        </button>
+                        {(aiProvider === "ollama" || aiProvider === "openai") && (
+                          <div>
+                            <label style={{ fontSize: "0.74rem", color: "var(--text-muted)", marginBottom: "3px", display: "block" }}>
+                              {aiProvider === "ollama" ? "Ollama 엔드포인트 URL" : "Custom Base URL"}
+                            </label>
+                            <input
+                              type="text"
+                              className="custom-input mono"
+                              placeholder={aiProvider === "ollama" ? "http://localhost:11434" : "https://api.openai.com/v1"}
+                              value={aiEndpoint}
+                              onChange={(e) => {
+                                setAiEndpoint(e.target.value);
+                                localStorage.setItem("synclink_ai_endpoint", e.target.value);
+                              }}
+                              style={{ fontSize: "0.82rem", padding: "6px 10px" }}
+                            />
+                          </div>
+                        )}
                       </div>
-                    ) : (
-                      <div style={{ background: "rgba(34, 197, 94, 0.08)", border: "1px solid rgba(34, 197, 94, 0.25)", borderRadius: "8px", padding: "8px 12px", fontSize: "0.8rem", color: "#4ade80" }}>
-                        ✨ <b>Ollama 로컬 모드</b>: 로컬에 Ollama가 켜져 있으면 별도의 API 키 없이 100% 무료 및 완벽한 오프라인 프라이버시로 동작합니다.
-                      </div>
-                    )}
 
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "8px", flexWrap: "wrap", gap: "8px" }}>
-                      {aiProvider === "gemini" ? (
-                        <button
-                          type="button"
-                          className="btn-text"
-                          style={{ fontSize: "0.78rem", color: "#38bdf8", textDecoration: "underline", padding: 0, background: "none", border: "none", cursor: "pointer" }}
-                          onClick={() => openExternalLink("https://aistudio.google.com/app/apikey")}
-                        >
-                          👉 Google AI Studio에서 무료 API 키 발급 (완전 무료)
-                        </button>
-                      ) : aiProvider === "openai" ? (
-                        <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                          💡 DeepSeek 사용 시 Base URL에 <code>https://api.deepseek.com/v1</code> 입력
-                        </span>
-                      ) : aiProvider === "ollama" ? (
-                        <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                          💡 <code>ollama run llama3.2</code> 실행 후 즉시 사용 가능
-                        </span>
+                      {/* API Key Input */}
+                      {aiProvider !== "ollama" ? (
+                        <div style={{ display: "flex", gap: "8px" }}>
+                          <input
+                            type="password"
+                            className="custom-input mono"
+                            placeholder={`${aiProvider.toUpperCase()} API Key 입력`}
+                            value={aiApiKey || (aiProvider === "gemini" ? geminiApiKey : "")}
+                            onChange={(e) => {
+                              setAiApiKey(e.target.value);
+                              if (aiProvider === "gemini") setGeminiApiKey(e.target.value);
+                            }}
+                            id="multiAiApiKeyInput"
+                            style={{ flex: 1, fontSize: "0.85rem" }}
+                          />
+                          <button
+                            type="button"
+                            className="btn-main"
+                            style={{
+                              padding: "8px 16px",
+                              fontSize: "0.85rem",
+                              background: "var(--input-bg)",
+                              border: "1px solid var(--card-border)",
+                              color: "var(--text-main)",
+                            }}
+                            onClick={() => {
+                              const val = (aiApiKey || geminiApiKey).trim();
+                              localStorage.setItem("synclink_ai_api_key", val);
+                              if (aiProvider === "gemini") localStorage.setItem("synclink_gemini_api_key", val);
+                              showDialog({
+                                type: "success",
+                                title: "AI 설정 저장 완료",
+                                message: val
+                                  ? `${aiProvider.toUpperCase()} 설정이 저장되었습니다. 단축키(Ctrl+Space)로 AI 클립보드를 사용할 수 있습니다.`
+                                  : "API 키가 삭제되었습니다.",
+                              });
+                            }}
+                          >
+                            저장
+                          </button>
+                        </div>
                       ) : (
-                        <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                          💡 Anthropic Console 발급 키 입력
-                        </span>
+                        <div style={{ background: "rgba(34, 197, 94, 0.08)", border: "1px solid rgba(34, 197, 94, 0.25)", borderRadius: "8px", padding: "8px 12px", fontSize: "0.78rem", color: "#4ade80" }}>
+                          <b>Ollama 로컬 모드</b>: 로컬에 Ollama가 실행 중이면 API 키 없이 100% 무료/오프라인으로 동작합니다.
+                        </div>
                       )}
-                      <button
-                        type="button"
-                        className="btn-main btn-secondary-dark"
-                        style={{ padding: "4px 10px", fontSize: "0.76rem" }}
-                        onClick={() => openAiAssistant("TypeError: Cannot read properties of undefined (reading 'map')")}
-                      >
-                        AI 도우미 테스트
-                      </button>
-                    </div>
-                  </div>
 
-                  {/* 테마 설정 (다크 모드 / 라이트 모드) */}
-                  <div className="input-field-group" style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid var(--card-border)" }}>
-                    <label className="input-label">화면 테마 (Dark / Light Theme)</label>
-                    <div style={{ display: "flex", gap: "10px", marginTop: "4px" }}>
-                      <button
-                        type="button"
-                        className="btn-main"
-                        style={{
-                          flex: 1,
-                          padding: "10px 14px",
-                          fontSize: "0.85rem",
-                          fontWeight: 600,
-                          borderRadius: "10px",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          gap: "8px",
-                          cursor: "pointer",
-                          transition: "all 0.2s ease",
-                          background: theme === "dark" ? "var(--primary)" : "var(--input-bg)",
-                          color: theme === "dark" ? "#ffffff" : "var(--text-muted)",
-                          border: theme === "dark" ? "1px solid var(--primary)" : "1px solid var(--card-border)",
-                        }}
-                        onClick={() => setTheme("dark")}
-                      >
-                        <Moon size={16} />
-                        <span>다크 모드 (Dark HUD)</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-main"
-                        style={{
-                          flex: 1,
-                          padding: "10px 14px",
-                          fontSize: "0.85rem",
-                          fontWeight: 600,
-                          borderRadius: "8px",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          gap: "8px",
-                          cursor: "pointer",
-                          transition: "all 0.2s ease",
-                          background: theme === "light" ? "var(--primary)" : "var(--input-bg)",
-                          color: theme === "light" ? "#ffffff" : "var(--text-muted)",
-                          border: theme === "light" ? "1px solid var(--primary)" : "1px solid var(--card-border)",
-                        }}
-                        onClick={() => setTheme("light")}
-                      >
-                        <Sun size={16} />
-                        <span>라이트 모드 (Light Clean)</span>
-                      </button>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "8px", flexWrap: "wrap", gap: "8px" }}>
+                        {aiProvider === "gemini" ? (
+                          <button
+                            type="button"
+                            className="btn-text"
+                            style={{ fontSize: "0.78rem", color: "#38bdf8", textDecoration: "underline", padding: 0, background: "none", border: "none", cursor: "pointer" }}
+                            onClick={() => openExternalLink("https://aistudio.google.com/app/apikey")}
+                          >
+                            Google AI Studio에서 무료 API 키 발급
+                          </button>
+                        ) : aiProvider === "openai" ? (
+                          <span style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>
+                            DeepSeek 사용 시 Base URL: <code>https://api.deepseek.com/v1</code>
+                          </span>
+                        ) : aiProvider === "ollama" ? (
+                          <span style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>
+                            <code>ollama run llama3.2</code> 실행 후 즉시 사용 가능
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>
+                            Anthropic Console 발급 키 입력
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-main btn-secondary-dark"
+                          style={{ padding: "4px 10px", fontSize: "0.76rem" }}
+                          onClick={() => openAiAssistant("TypeError: Cannot read properties of undefined (reading 'map')")}
+                        >
+                          AI 도우미 테스트
+                        </button>
+                      </div>
+
+                      {/* 테마 설정 */}
+                      <div className="input-field-group" style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid var(--card-border)" }}>
+                        <label className="input-label">화면 테마 (Dark / Light Theme)</label>
+                        <div style={{ display: "flex", gap: "10px", marginTop: "4px" }}>
+                          <button
+                            type="button"
+                            className="btn-main"
+                            style={{
+                              flex: 1,
+                              padding: "10px 14px",
+                              fontSize: "0.85rem",
+                              fontWeight: 600,
+                              borderRadius: "8px",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              gap: "8px",
+                              cursor: "pointer",
+                              transition: "all 0.2s ease",
+                              background: theme === "dark" ? "var(--primary)" : "var(--input-bg)",
+                              color: theme === "dark" ? "#ffffff" : "var(--text-muted)",
+                              border: theme === "dark" ? "1px solid var(--primary)" : "1px solid var(--card-border)",
+                            }}
+                            onClick={() => setTheme("dark")}
+                          >
+                            <Moon size={16} />
+                            <span>다크 모드</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-main"
+                            style={{
+                              flex: 1,
+                              padding: "10px 14px",
+                              fontSize: "0.85rem",
+                              fontWeight: 600,
+                              borderRadius: "8px",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              gap: "8px",
+                              cursor: "pointer",
+                              transition: "all 0.2s ease",
+                              background: theme === "light" ? "var(--primary)" : "var(--input-bg)",
+                              color: theme === "light" ? "#ffffff" : "var(--text-muted)",
+                              border: theme === "light" ? "1px solid var(--primary)" : "1px solid var(--card-border)",
+                            }}
+                            onClick={() => setTheme("light")}
+                          >
+                            <Sun size={16} />
+                            <span>라이트 모드</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 버전 및 업데이트 */}
+                    <div style={{ paddingTop: "14px", borderTop: "1px solid var(--card-border)" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <div>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.9rem", fontWeight: 700, color: "var(--text-main)" }}>
+                            <Shield size={16} color="var(--primary)" />
+                            버전 및 업데이트
+                          </div>
+                          <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: "2px" }}>
+                            SyncLink <b>v{CURRENT_VERSION}</b> (Community Edition)
+                          </div>
+                        </div>
+                        <button
+                          className="btn-main btn-secondary-dark"
+                          style={{ padding: "6px 12px", fontSize: "0.8rem", display: "flex", alignItems: "center", gap: "6px" }}
+                          onClick={() => handleCheckForUpdate(true)}
+                          disabled={isCheckingUpdate}
+                        >
+                          <RefreshCw size={13} className={isCheckingUpdate ? "spin" : ""} />
+                          <span>{isCheckingUpdate ? "확인 중..." : "업데이트 확인"}</span>
+                        </button>
+                      </div>
+
+                      {availableUpdate && (
+                        <div style={{ marginTop: "12px", background: "rgba(0, 194, 255, 0.1)", border: "1px solid rgba(0, 194, 255, 0.35)", borderRadius: "10px", padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                          <div>
+                            <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#38bdf8" }}>새로운 버전이 있습니다 ({availableUpdate.version})</div>
+                            <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>원클릭으로 최신 패치를 다운로드하고 설치합니다.</div>
+                          </div>
+                          <button
+                            className="btn-main"
+                            style={{ padding: "6px 14px", fontSize: "0.8rem", background: "var(--primary-gradient)", color: "white", border: "none" }}
+                            onClick={handleInstallUpdate}
+                            disabled={isInstallingUpdate}
+                          >
+                            {isInstallingUpdate ? "설치 중..." : "지금 업데이트"}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* 무인 원격 접속 및 절전 모드 / 잠금 해제 가이드 */}
-                <div className="glass-card" style={{ maxWidth: "600px", marginTop: "16px" }}>
-                  <h3 className="card-title" style={{ fontSize: "1rem", marginBottom: "8px", display: "flex", alignItems: "center", gap: "8px" }}>
-                    <Zap size={18} color="#f59e0b" />
-                    무인 원격 접속 & 절전 모드 / 잠금 해제 가이드
-                  </h3>
-                  <div style={{ fontSize: "0.85rem", color: "var(--text-muted)", lineHeight: "1.6" }}>
-                    <p style={{ margin: "0 0 8px 0" }}>
-                      외부에서 언제든 접속하려면 호스트 컴퓨터가 <b>전원 꺼짐(Shutdown)</b> 또는 <b>시스템 절전(Sleep S3)</b>에 들어가지 않아야 합니다.
+                {/* 하단 2열 가이드 카드 */}
+                <div className="card-grid" style={{ marginTop: "24px" }}>
+                  <div className="glass-card">
+                    <h3 className="card-title" style={{ fontSize: "1rem", marginBottom: "8px", display: "flex", alignItems: "center", gap: "8px" }}>
+                      <Zap size={18} color="#f59e0b" />
+                      무인 원격 접속 & 절전 모드 가이드
+                    </h3>
+                    <div style={{ fontSize: "0.83rem", color: "var(--text-muted)", lineHeight: "1.6" }}>
+                      <p style={{ margin: "0 0 8px 0" }}>
+                        외부에서 언제든 접속하려면 호스트 컴퓨터가 <b>전원 꺼짐</b> 또는 <b>시스템 절전(Sleep S3)</b>에 들어가지 않아야 합니다.
+                      </p>
+                      <ul style={{ margin: 0, paddingLeft: "18px" }}>
+                        <li style={{ marginBottom: "4px" }}>
+                          <b>화면 꺼짐 vs 시스템 절전</b>: 모니터만 꺼지는 것은 무방하며, 본체 절전을 막으려면 [시스템 절전 모드 방지]를 켜 두십시오.
+                        </li>
+                        <li style={{ marginBottom: "4px" }}>
+                          <b>접속 시 모니터 자동 깨우기</b>: 게스트가 접속하는 순간 꺼져 있던 모니터를 자동으로 깨웁니다.
+                        </li>
+                        <li>
+                          <b>잠금 화면 원격 로그인</b>: 잠금 화면에서도 원격 키보드/마우스로 비밀번호 및 PIN 입력이 가능합니다.
+                        </li>
+                      </ul>
+                    </div>
+                  </div>
+
+                  <div className="glass-card">
+                    <h3 className="card-title" style={{ fontSize: "1rem", marginBottom: "8px" }}>
+                      <Server size={18} color="#34d399" />
+                      시그널링 서버 셀프 호스팅 (Self-Hosted)
+                    </h3>
+                    <p style={{ fontSize: "0.83rem", color: "var(--text-muted)", lineHeight: 1.5, margin: "0 0 12px 0" }}>
+                      개인 VPS 또는 사설 서버에 직접 시그널링 서버를 구축해 독립적인 P2P 원격망을 운영할 수 있습니다.
                     </p>
-                    <ul style={{ margin: 0, paddingLeft: "18px" }}>
-                      <li style={{ marginBottom: "6px" }}>
-                        <b>화면 꺼짐 vs 시스템 절전</b>: 모니터(화면)만 꺼지는 것은 괜찮지만, 컴퓨터 본체가 절전 모드에 들어가면 네트워크가 차단됩니다. Windows 전원 설정에서 <b>[절전 모드: 해당 없음(안 함)]</b>으로 설정하고 <b>[화면 끄기: 15분]</b> 등으로 맞추는 것을 권장합니다.
-                      </li>
-                      <li style={{ marginBottom: "6px" }}>
-                        <b>자동 시스템 절전 방지 탑재</b>: SyncLink 호스트 대기 중에는 OS에 시스템 절전 방지(Power Keep-Alive)를 자동으로 선언하여 본체가 잠들지 않도록 보호합니다.
-                      </li>
-                      <li style={{ marginBottom: "6px" }}>
-                        <b>접속 시 모니터 자동 깨우기</b>: 게스트가 접속하는 순간 잠자던 모니터와 잠금화면을 자동으로 깨웁니다.
-                      </li>
-                      <li>
-                        <b>잠금 화면 원격 로그인</b>: PC가 잠금 화면에 있더라도 원격 화면에서 마우스를 클릭하거나 키보드를 누르면 비밀번호/PIN 입력창이 나타나며, 원격 키보드로 입력하여 정상 로그인할 수 있습니다.
-                      </li>
-                    </ul>
-                  </div>
-                </div>
-
-                {/* 앱 버전 및 소프트웨어 업데이트 카드 */}
-                <div className="glass-card" style={{ maxWidth: "600px", marginTop: "16px" }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                    <div>
-                      <h3 className="card-title" style={{ fontSize: "1rem", marginBottom: "4px" }}>
-                        <Shield size={18} color="var(--primary)" />
-                        버전 및 업데이트
-                      </h3>
-                      <div style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
-                        SyncLink <b>v{CURRENT_VERSION}</b> (Community Edition)
-                      </div>
-                    </div>
-                    <button
-                      className="btn-main btn-secondary-dark"
-                      style={{ padding: "6px 12px", fontSize: "0.8rem", display: "flex", alignItems: "center", gap: "6px" }}
-                      onClick={() => handleCheckForUpdate(true)}
-                      disabled={isCheckingUpdate}
-                    >
-                      <RefreshCw size={13} className={isCheckingUpdate ? "spin" : ""} />
-                      <span>{isCheckingUpdate ? "확인 중..." : "업데이트 확인"}</span>
-                    </button>
-                  </div>
-
-                  {/* 신규 버전 발견 시 업데이트 배너 */}
-                  {availableUpdate && (
-                    <div style={{ marginTop: "12px", background: "rgba(0, 194, 255, 0.1)", border: "1px solid rgba(0, 194, 255, 0.35)", borderRadius: "10px", padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <div>
-                        <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#38bdf8" }}>🎉 새로운 버전이 있어요! ({availableUpdate.version})</div>
-                        <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>원클릭으로 최신 패치를 다운로드하고 자동 설치해요.</div>
-                      </div>
+                    <div style={{ background: "rgba(0,0,0,0.4)", padding: "10px 14px", borderRadius: "8px", fontFamily: "monospace", fontSize: "0.75rem", color: "#38bdf8", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                      <span style={{ wordBreak: "break-all" }}>curl -fsSL https://raw.githubusercontent.com/JungHyunY/synclink.proto/main/signaling-server/install.sh | sudo bash</span>
                       <button
-                        className="btn-main"
-                        style={{ padding: "6px 14px", fontSize: "0.8rem", background: "var(--primary-gradient)", color: "white", border: "none" }}
-                        onClick={handleInstallUpdate}
-                        disabled={isInstallingUpdate}
+                        className="btn-icon-only"
+                        onClick={() => copyToClipboard("curl -fsSL https://raw.githubusercontent.com/JungHyunY/synclink.proto/main/signaling-server/install.sh | sudo bash")}
+                        title="리눅스 원클릭 자동 설치 명령어 복사"
                       >
-                        {isInstallingUpdate ? "설치 중..." : "지금 업데이트"}
+                        {copiedNotification ? <Check size={14} color="#34d399" /> : <Copy size={14} />}
                       </button>
                     </div>
-                  )}
-                </div>
-
-                {/* Self-Hosted 시그널링 서버 안내 카드 */}
-                <div className="glass-card" style={{ maxWidth: "600px", marginTop: "16px" }}>
-                  <h3 className="card-title" style={{ fontSize: "1rem", marginBottom: "8px" }}>
-                    <Server size={18} color="#34d399" />
-                    나만의 시그널링 서버 셀프 호스팅 (Self-Hosted)
-                  </h3>
-                  <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", lineHeight: 1.5, margin: "0 0 12px 0" }}>
-                    개인 VPS 또는 사내 서버에 직접 시그널링 서버를 띄워 독립적인 사설 원격망을 운영할 수 있습니다.
-                    리눅스 터미널에서 아래 명령어를 실행하면 <b>자동 설치 및 백그라운드 구동</b>이 완료됩니다.
-                  </p>
-                  <div style={{ background: "rgba(0,0,0,0.4)", padding: "10px 14px", borderRadius: "8px", fontFamily: "monospace", fontSize: "0.75rem", color: "#38bdf8", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                    <span style={{ wordBreak: "break-all" }}>curl -fsSL https://raw.githubusercontent.com/JungHyunY/synclink/master/signaling-server/install.sh | sudo bash</span>
-                    <button
-                      className="btn-icon-only"
-                      onClick={() => copyToClipboard("curl -fsSL https://raw.githubusercontent.com/JungHyunY/synclink/master/signaling-server/install.sh | sudo bash")}
-                      title="리눅스 원클릭 자동 설치 명령어 복사"
-                    >
-                      {copiedNotification ? <Check size={14} color="#34d399" /> : <Copy size={14} />}
-                    </button>
                   </div>
                 </div>
               </div>
