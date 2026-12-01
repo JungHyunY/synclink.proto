@@ -311,6 +311,7 @@ function App() {
   const [myDeviceName, setMyDeviceName] = useState(() => localStorage.getItem("synclink_devicename") || "");
   const [isHostingActive, setIsHostingActive] = useState(false);
   const [autoHostStandby, setAutoHostStandby] = useState<boolean>(() => localStorage.getItem("synclink_auto_standby") !== "false");
+  const [preventSleep, setPreventSleep] = useState<boolean>(() => localStorage.getItem("synclink_prevent_sleep") !== "false");
   const [hostMonitorIndex, setHostMonitorIndex] = useState(0);
   const [hostFps, setHostFps] = useState<number>(30);
   const [hostQuality, setHostQuality] = useState<number>(65);
@@ -719,13 +720,14 @@ function App() {
     return () => window.removeEventListener("keydown", handleAiShortcut);
   }, []);
 
-  // Power Management: Prevent system sleep when hosting or auto standby is active
+  // Power Management: Prevent system sleep when enabled and hosting or auto standby is active
   useEffect(() => {
+    localStorage.setItem("synclink_prevent_sleep", preventSleep ? "true" : "false");
     if (isMainWindow) {
-      const shouldPrevent = isHostingActive || autoHostStandby;
+      const shouldPrevent = preventSleep && (isHostingActive || autoHostStandby);
       invoke("prevent_system_sleep", { enabled: shouldPrevent }).catch(() => {});
     }
-  }, [isHostingActive, autoHostStandby, isMainWindow]);
+  }, [preventSleep, isHostingActive, autoHostStandby, isMainWindow]);
 
   const [availableMonitors, setAvailableMonitors] = useState<any[]>([]);
   const [remoteMediaStream, setRemoteMediaStream] = useState<MediaStream | null>(null);
@@ -4086,6 +4088,22 @@ function App() {
                       />
                       <label htmlFor="autoStartSetting" style={{ fontSize: "0.9rem", color: "var(--text-main)", cursor: "pointer" }}>
                         컴퓨터를 켤 때 Synclink가 백그라운드에서 자동으로 시작되어 상시 원격 접속이 가능해요
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="input-field-group" style={{ marginTop: "12px" }}>
+                    <label className="input-label">시스템 절전 모드 방지 (Wake Lock)</label>
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                      <input
+                        type="checkbox"
+                        id="preventSleepSetting"
+                        checked={preventSleep}
+                        onChange={(e) => setPreventSleep(e.target.checked)}
+                        style={{ accentColor: "var(--primary)" }}
+                      />
+                      <label htmlFor="preventSleepSetting" style={{ fontSize: "0.9rem", color: "var(--text-main)", cursor: "pointer" }}>
+                        호스트 대기 또는 원격 제어 중 PC 본체가 절전 모드로 들어가지 않도록 유지해요 (해제 시 OS 전원 설정에 따라 절전 진입)
                       </label>
                     </div>
                   </div>
