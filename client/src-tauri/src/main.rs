@@ -15,8 +15,8 @@ use std::hash::{Hash, Hasher};
 static CAPTURE_SESSION_ID: AtomicUsize = AtomicUsize::new(0);
 static CAPTURE_FPS: AtomicUsize = AtomicUsize::new(30);
 static CAPTURE_QUALITY: AtomicUsize = AtomicUsize::new(50);
-static IS_MOUSE_DOWN: AtomicBool = AtomicBool::new(false);
-static MOUSE_BUTTON_STATE: AtomicU8 = AtomicU8::new(0); // 0: None, 1: Left, 2: Right, 3: Middle
+pub(crate) static IS_MOUSE_DOWN: AtomicBool = AtomicBool::new(false);
+pub(crate) static MOUSE_BUTTON_STATE: AtomicU8 = AtomicU8::new(0); // 0: None, 1: Left, 2: Right, 3: Middle
 
 // --- 키보드 매핑 ---
 fn str_to_key(key_str: &str) -> Option<Key> {
@@ -251,74 +251,21 @@ fn get_monitors() -> Vec<MonitorInfo> {
     }).collect()
 }
 
+/// 화면 비율 좌표(0~1)를 전체 데스크톱 좌표로 바꾼다.
+fn desktop_position(x: f64, y: f64, monitor_index: usize) -> Option<(f64, f64)> {
+    let screens = Screen::all().unwrap_or_default();
+    let info = screens.get(monitor_index).or(screens.first())?.display_info;
+    Some((
+        info.x as f64 + x * info.width as f64,
+        info.y as f64 + y * info.height as f64,
+    ))
+}
+
 #[command]
 fn remote_mouse_move(x: f64, y: f64, monitor_index: usize) {
-    let screens = Screen::all().unwrap_or_default();
-    let screen = screens.get(monitor_index).or(screens.first());
-
-    if let Some(s) = screen {
-        let info = s.display_info;
-        
-        let offset_x = info.x as f64;
-        let offset_y = info.y as f64;
-        let width = info.width as f64;
-        let height = info.height as f64;
-
-        let target_x = offset_x + (x * width);
-        let target_y = offset_y + (y * height);
-
+    if let Some((target_x, target_y)) = desktop_position(x, y, monitor_index) {
         #[cfg(target_os = "macos")]
-        {
-            #[repr(C)]
-            struct CGPoint {
-                x: f64,
-                y: f64,
-            }
-
-            extern "C" {
-                fn CGEventCreateMouseEvent(
-                    source: *const std::ffi::c_void,
-                    mouse_type: u32,
-                    mouse_cursor_position: CGPoint,
-                    mouse_button: u32,
-                ) -> *mut std::ffi::c_void;
-                fn CGEventPost(tap: u32, event: *mut std::ffi::c_void);
-                fn CFRelease(cf: *mut std::ffi::c_void);
-            }
-
-            let is_down = IS_MOUSE_DOWN.load(Ordering::SeqCst);
-            let btn_state = MOUSE_BUTTON_STATE.load(Ordering::SeqCst);
-
-            // macOS CoreGraphics Mouse Event Types:
-            // kCGEventMouseMoved = 5
-            // kCGEventLeftMouseDragged = 6
-            // kCGEventRightMouseDragged = 7
-            // kCGEventOtherMouseDragged = 27
-            // Mouse Buttons: Left = 0, Right = 1, Center = 2
-            let (event_type, mouse_btn) = if is_down {
-                match btn_state {
-                    1 => (6u32, 0u32),  // Left dragged
-                    2 => (7u32, 1u32),  // Right dragged
-                    3 => (27u32, 2u32), // Middle dragged
-                    _ => (6u32, 0u32),
-                }
-            } else {
-                (5u32, 0u32) // Mouse moved
-            };
-
-            unsafe {
-                let event = CGEventCreateMouseEvent(
-                    std::ptr::null(),
-                    event_type,
-                    CGPoint { x: target_x, y: target_y },
-                    mouse_btn,
-                );
-                if !event.is_null() {
-                    CGEventPost(0 /* kCGHIDEventTap */, event);
-                    CFRelease(event);
-                }
-            }
-        }
+        mac_mouse::move_to(target_x, target_y);
 
         #[cfg(not(target_os = "macos"))]
         {
@@ -1172,6 +1119,8 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 mod kvm_manager;
+#[cfg(target_os = "macos")]
+mod mac_mouse;
 mod power_manager;
 mod tray_manager;
 
