@@ -543,7 +543,7 @@ export const GuideModal: React.FC<GuideModalProps> = ({
                 style={{ padding: "6px 12px", fontSize: "0.78rem", gap: "6px" }}
                 onClick={() =>
                   onOpenExternalLink(
-                    "https://github.com/JungHyunY/synclink/blob/master/README_KR.md"
+                    "https://github.com/JungHyunY/synclink.proto/blob/main/README_KR.md"
                   )
                 }
               >

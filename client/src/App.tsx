@@ -909,28 +909,23 @@ function App() {
 
       // 2. Fallback to GitHub Releases API (ensures it works even if latest.json is not present)
       if (!foundUpdateInfo) {
-        try {
-          const res = await fetch("https://api.github.com/repos/JungHyunY/synclink/releases/latest");
-          if (res.ok) {
-            const data = await res.json();
-            const latestTag = (data.tag_name || "").trim();
-            const isNewer = compareVersions(latestTag, CURRENT_VERSION) > 0;
-            if (isNewer) {
-              const isMac = navigator.userAgent.toLowerCase().includes("mac");
-              const targetAsset = data.assets?.find((a: any) =>
-                isMac
-                  ? a.name.endsWith(".dmg") || a.name.endsWith(".app.tar.gz")
-                  : a.name.endsWith("-setup.exe") || a.name.endsWith(".exe") || a.name.endsWith(".msi")
-              );
-              foundUpdateInfo = {
-                version: latestTag.replace(/^v/, ""),
-                body: data.body || "최신 기능 개선 및 안정성 향상이 포함되어 있습니다.",
-                downloadUrl: targetAsset?.browser_download_url || data.html_url,
-              };
-            }
-          }
-        } catch (apiErr) {
-          console.warn("GitHub API release check error:", apiErr);
+        const res = await fetch("https://api.github.com/repos/JungHyunY/synclink.proto/releases/latest");
+        if (!res.ok) throw new Error(`GitHub Releases HTTP ${res.status}`);
+        const data = await res.json();
+        const latestTag = (data.tag_name || "").trim();
+        const isNewer = compareVersions(latestTag, CURRENT_VERSION) > 0;
+        if (isNewer) {
+          const isMac = navigator.userAgent.toLowerCase().includes("mac");
+          const targetAsset = data.assets?.find((a: any) =>
+            isMac
+              ? a.name.endsWith(".dmg") || a.name.endsWith(".app.tar.gz")
+              : a.name.endsWith("-setup.exe") || a.name.endsWith(".exe") || a.name.endsWith(".msi")
+          );
+          foundUpdateInfo = {
+            version: latestTag.replace(/^v/, ""),
+            body: data.body || "최신 기능 개선 및 안정성 향상이 포함되어 있습니다.",
+            downloadUrl: targetAsset?.browser_download_url || data.html_url,
+          };
         }
       }
 
@@ -1731,7 +1726,6 @@ function App() {
 
     const socket = io(cleanUrl, {
       transports: ["websocket", "polling"],
-      reconnectionAttempts: 10,
       reconnectionDelay: 2000,
       timeout: 8000,
     });

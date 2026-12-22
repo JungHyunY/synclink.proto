@@ -9,41 +9,40 @@ const PORT = process.env.PORT || 5963;
 const SSL_KEY_PATH = process.env.SSL_KEY_PATH || "";
 const SSL_CERT_PATH = process.env.SSL_CERT_PATH || "";
 
-// Map<roomId, { hostSocketId, password, deviceName, online, guests }>
+// Map<roomId, { hostSocketId, password, deviceName, online, guests, waitingHosts }>
+// waitingHosts: 기존 연결이 끝나면 이어받을 호스트 등록. Map<socketId, 등록 함수>
 const rooms = new Map();
 
 // ─── 1. 보안: 무차별 대입(Brute-Force) 방지 Rate Limiting ───
-// Map<clientIp_roomId, { failedCount, lockUntil }>
+// Map<clientIp_roomId, { failedCount, lockUntil, lastFailure }>
 const authRateLimits = new Map();
 const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_MS = 30 * 1000; // 30초 임시 차단
+const LOCKOUT_MS = 30 * 1000; // 첫 차단 30초. 이후 틀릴 때마다 두 배
+const MAX_LOCKOUT_MS = 15 * 60 * 1000;
+const FORGET_FAILURES_MS = 24 * 60 * 60 * 1000;
+// X-Forwarded-For는 보내는 쪽이 마음대로 쓸 수 있으므로, 앞단에 리버스 프록시를 둔 경우에만 1로 설정한다.
+const TRUST_PROXY = process.env.TRUST_PROXY === "1";
 
-function getClientIp(reqOrSocket) {
-  if (reqOrSocket.handshake) {
-    // Socket.io
-    return (
-      reqOrSocket.handshake.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
-      reqOrSocket.handshake.address ||
-      "unknown"
-    );
-  }
-  // HTTP req
-  return (
-    reqOrSocket.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
-    reqOrSocket.socket?.remoteAddress ||
-    "unknown"
-  );
+function getClientIp(socket) {
+  // 마지막 값이 가장 가까운 프록시가 직접 확인한 주소다.
+  const forwarded = TRUST_PROXY && socket.handshake.headers["x-forwarded-for"]?.split(",").pop().trim();
+  return forwarded || socket.handshake.address || "unknown";
 }
 
-// 주기적으로 만료된 Rate Limit 엔트리 정리 (메모리 누수 방지)
+function lockoutMs(failedCount) {
+  if (failedCount < MAX_FAILED_ATTEMPTS) return 0;
+  return Math.min(LOCKOUT_MS * 2 ** (failedCount - MAX_FAILED_ATTEMPTS), MAX_LOCKOUT_MS);
+}
+
+// 오래된 실패 기록 정리 (메모리 누수 방지)
 setInterval(() => {
   const now = Date.now();
   for (const [key, record] of authRateLimits.entries()) {
-    if (record.lockUntil && record.lockUntil < now) {
+    if (now - record.lastFailure > FORGET_FAILURES_MS) {
       authRateLimits.delete(key);
     }
   }
-}, 60 * 1000);
+}, 60 * 1000).unref();
 
 // ─── 2. STUN / TURN ICE 서버 기본 목록 및 커스텀 환경변수 제공 ───
 // STUN 홀펀칭 실패(대칭형 NAT, 모바일 핫스팟, 공용망) 시에도 WebRTC P2P 미디어가 안전하게 릴레이되도록 공용 안정화 STUN/TURN 기본 풀 구성
@@ -106,8 +105,6 @@ function autoOpenFirewallPort(port) {
     });
   }
 }
-
-autoOpenFirewallPort(PORT);
 
 // ─── HTTP / HTTPS 서버 핸들러 ───
 const requestHandler = (req, res) => {
@@ -177,51 +174,82 @@ if (
 const io = new Server(server, {
   cors: { origin: "*" },
   transports: ["websocket", "polling"],
+  // 네트워크가 끊긴 호스트를 25초 안에 알아낸다. 응답을 기다리는 시간은 기본값(20초) 그대로다.
+  pingInterval: 5000,
+  pingTimeout: 20000,
 });
 
-server.listen(PORT, "0.0.0.0", () => {
-  const protocol = isHttps ? "https" : "http";
-  const nets = os.networkInterfaces();
-  const ips = [];
-  for (const name of Object.keys(nets)) {
-    for (const net of nets[name]) {
-      if (net.family === "IPv4" && !net.internal) {
-        ips.push(net.address);
+function start() {
+  autoOpenFirewallPort(PORT);
+  server.listen(PORT, "0.0.0.0", () => {
+    const protocol = isHttps ? "https" : "http";
+    const nets = os.networkInterfaces();
+    const ips = [];
+    for (const name of Object.keys(nets)) {
+      for (const net of nets[name]) {
+        if (net.family === "IPv4" && !net.internal) {
+          ips.push(net.address);
+        }
       }
     }
-  }
 
-  console.log("\n=======================================================");
-  console.log(`  🚀 Yoonikon SyncLink Signaling Server v1.0.1 [${isHttps ? "WSS/HTTPS" : "WS/HTTP"}]`);
-  console.log("=======================================================");
-  console.log(`  📡 [Local Host]  ${protocol}://localhost:${PORT}`);
-  if (ips.length > 0) {
-    ips.forEach((ip) => {
-      console.log(`  🌐 [Network IP]  ${protocol}://${ip}:${PORT}`);
-    });
-  } else {
-    console.log(`  🌐 [Network IP]  ${protocol}://0.0.0.0:${PORT}`);
+    console.log("\n=======================================================");
+    console.log(`  🚀 Yoonikon SyncLink Signaling Server v1.0.1 [${isHttps ? "WSS/HTTPS" : "WS/HTTP"}]`);
+    console.log("=======================================================");
+    console.log(`  📡 [Local Host]  ${protocol}://localhost:${PORT}`);
+    if (ips.length > 0) {
+      ips.forEach((ip) => {
+        console.log(`  🌐 [Network IP]  ${protocol}://${ip}:${PORT}`);
+      });
+    } else {
+      console.log(`  🌐 [Network IP]  ${protocol}://0.0.0.0:${PORT}`);
+    }
+    console.log(`  🛡️ [Security]    PIN ${MAX_FAILED_ATTEMPTS}회 오류 시 ${LOCKOUT_MS / 1000}초부터 최대 ${MAX_LOCKOUT_MS / 60000}분까지 자동 차단`);
+    console.log(`  🌐 [ICE / TURN]  ${protocol}://localhost:${PORT}/ice-servers`);
+    console.log("=======================================================");
+    console.log("  💡 원격 접속할 기기의 [설정] 탭에 위 주소를 입력하세요.");
+    console.log("=======================================================\n");
+  });
+}
+
+/** 이 소켓이 PIN을 통과한 방이면 호스트의 소켓 ID, 아니면 null. */
+function hostFor(socket, roomId) {
+  const room = rooms.get(roomId);
+  return room && room.guests.has(socket.id) ? room.hostSocketId : null;
+}
+
+/** WebRTC 신호는 호스트와 그 호스트에 인증한 게스트 사이에서만 오간다. */
+function arePeers(socketId, targetId) {
+  for (const room of rooms.values()) {
+    if (room.hostSocketId === socketId && room.guests.has(targetId)) return true;
+    if (room.hostSocketId === targetId && room.guests.has(socketId)) return true;
   }
-  console.log(`  🛡️ [Security]    PIN 5회 오류 시 ${LOCKOUT_MS / 1000}초 자동 차단`);
-  console.log(`  🌐 [ICE / TURN]  ${protocol}://localhost:${PORT}/ice-servers`);
-  console.log("=======================================================");
-  console.log("  💡 원격 접속할 기기의 [설정] 탭에 위 주소를 입력하세요.");
-  console.log("=======================================================\n");
-});
+  return false;
+}
 
 io.on("connection", (socket) => {
   const clientIp = getClientIp(socket);
+
+  // 형식이 잘못된 메시지 하나로 서버 전체가 멈추지 않도록, 객체가 아닌 내용은 버린다.
+  const onMessage = (event, handler) =>
+    socket.on(event, (payload) => {
+      if (payload && typeof payload === "object") handler(payload);
+    });
+
   console.log(`🔌 Client connected: ${socket.id} (IP: ${clientIp})`);
 
   // 1. Host 등록 (무인 접속용 PIN/비밀번호 포함)
-  socket.on("register-host", ({ roomId, password, deviceName }) => {
+  onMessage("register-host", registerHost);
+
+  function registerHost({ roomId, password, deviceName }) {
+    if (typeof roomId !== "string" || !roomId) return;
     const existing = rooms.get(roomId);
     if (existing && existing.online && existing.hostSocketId !== socket.id) {
       const activeHostSocket = io.sockets.sockets.get(existing.hostSocketId);
       if (activeHostSocket && activeHostSocket.connected) {
-        console.log(
-          `⚠️ Host Re-registration ignored for Room ${roomId}: Active host ${existing.hostSocketId} already registered. Sub-window duplicate prevented.`
-        );
+        // 같은 앱의 중복 창이거나, 네트워크가 끊겼다 돌아온 호스트다. 후자라면 기존 연결은 곧 끊긴다.
+        existing.waitingHosts.set(socket.id, () => registerHost({ roomId, password, deviceName }));
+        console.log(`⏳ Host Registration waiting for Room ${roomId}: Active host ${existing.hostSocketId} already registered.`);
         socket.emit("host-registered", {
           success: true,
           roomId,
@@ -231,21 +259,20 @@ io.on("connection", (socket) => {
       }
     }
 
-    socket.join(roomId);
-    socket.data.hostedRoomId = roomId;
     rooms.set(roomId, {
       hostSocketId: socket.id,
       password: password || "",
       deviceName: deviceName || "Remote Host",
       online: true,
-      guests: existing && existing.guests ? existing.guests : new Set(),
+      guests: existing ? existing.guests : new Set(),
+      waitingHosts: existing ? existing.waitingHosts : new Map(),
     });
     console.log(`🖥️ Host Registered -> Room ID: ${roomId} [${deviceName}]`);
     socket.emit("host-registered", { success: true, roomId });
-  });
+  }
 
   // 2. Guest 인증 및 접속 요청 (무차별 대입 차단 적용)
-  socket.on("auth-connect", ({ roomId, password, mode }) => {
+  onMessage("auth-connect", ({ roomId, password, mode }) => {
     const rateLimitKey = `${clientIp}_${roomId}`;
     const limitRecord = authRateLimits.get(rateLimitKey);
     const now = Date.now();
@@ -256,7 +283,7 @@ io.on("connection", (socket) => {
       console.log(`🚫 Auth Blocked: IP ${clientIp} is locked out for Room ${roomId} (${remainingSec}s left)`);
       socket.emit("auth-response", {
         success: false,
-        error: `비밀번호 입력 5회 실패로 보안 차단되었습니다. ${remainingSec}초 후에 다시 시도해주세요.`,
+        error: `비밀번호 입력 ${limitRecord.failedCount}회 실패로 보안 차단되었습니다. ${remainingSec}초 후에 다시 시도해주세요.`,
       });
       return;
     }
@@ -271,28 +298,23 @@ io.on("connection", (socket) => {
       return;
     }
 
-    if (room.password && room.password !== password) {
+    if (!room.password || room.password !== password) {
       // 실패 횟수 누적
       const currentFails = (limitRecord ? limitRecord.failedCount : 0) + 1;
-      let isLocked = false;
-      let lockTime = 0;
-
-      if (currentFails >= MAX_FAILED_ATTEMPTS) {
-        isLocked = true;
-        lockTime = now + LOCKOUT_MS;
-      }
+      const lockMs = lockoutMs(currentFails);
 
       authRateLimits.set(rateLimitKey, {
         failedCount: currentFails,
-        lockUntil: lockTime,
+        lockUntil: now + lockMs,
+        lastFailure: now,
       });
 
       console.log(
         `❌ Auth Failed (Wrong PIN) -> Room: ${roomId}, IP: ${clientIp}, Fails: ${currentFails}/${MAX_FAILED_ATTEMPTS}`
       );
 
-      const errorMsg = isLocked
-        ? `비밀번호를 ${MAX_FAILED_ATTEMPTS}회 틀려 30초간 접속이 차단되었습니다.`
+      const errorMsg = lockMs
+        ? `비밀번호를 ${currentFails}회 틀려 ${lockMs / 1000}초간 접속이 차단되었습니다.`
         : `비밀번호(PIN)가 일치하지 않아요. (실패 ${currentFails}/${MAX_FAILED_ATTEMPTS}회)`;
 
       socket.emit("auth-response", {
@@ -305,9 +327,7 @@ io.on("connection", (socket) => {
     // 인증 성공 시 Rate Limit 기록 초기화
     authRateLimits.delete(rateLimitKey);
 
-    socket.join(roomId);
     socket.data.joinedRoomId = roomId;
-    if (!room.guests) room.guests = new Set();
     room.guests.add(socket.id);
 
     console.log(
@@ -328,57 +348,40 @@ io.on("connection", (socket) => {
     });
   });
 
-  // 3. 기존 호환성용 join-room
-  socket.on("join-room", (roomId) => {
-    socket.join(roomId);
-    socket.data.joinedRoomId = roomId;
-    const room = rooms.get(roomId);
-    if (room) {
-      if (!room.guests) room.guests = new Set();
-      room.guests.add(socket.id);
-    }
-    console.log(`User ${socket.id} joined room: ${roomId}`);
-    socket.to(roomId).emit("user-connected", socket.id);
-  });
-
   // 4. WebRTC 시그널링 (Offer / Answer / ICE Candidate)
-  socket.on("offer", (payload) => {
-    console.log(`➡️ Offer: ${payload.caller} -> ${payload.target}`);
-    io.to(payload.target).emit("offer", payload);
-  });
-
-  socket.on("answer", (payload) => {
-    console.log(`⬅️ Answer: to ${payload.target}`);
-    io.to(payload.target).emit("answer", payload);
-  });
-
-  socket.on("ice-candidate", (payload) => {
-    io.to(payload.target).emit("ice-candidate", payload);
-  });
+  for (const event of ["offer", "answer", "ice-candidate"]) {
+    onMessage(event, (payload) => {
+      if (arePeers(socket.id, payload.target)) io.to(payload.target).emit(event, payload);
+    });
+  }
 
   // ─── 3. 고빈도 제어 신호 최적화 ───
   // mousemove 등 고주기 스트리밍 이벤트가 서버 CPU와 대역폭을 잠식하지 않도록 필터링
   // 마우스 이동은 WebRTC P2P DataChannel로 통신하고, 시그널링 소켓으로는 비상 키/클릭 이벤트만 통과
-  socket.on("control-event", (payload) => {
-    if (payload && payload.type === "mousemove") {
+  onMessage("control-event", (payload) => {
+    if (payload.type === "mousemove") {
       // mousemove는 P2P DataChannel 전용이므로 서버 릴레이에서 드롭
       return;
     }
-    socket.to(payload.targetRoom).emit("control-event", payload);
+    const host = hostFor(socket, payload.targetRoom);
+    if (host) io.to(host).emit("control-event", payload);
   });
 
-  // 6. 클립보드 텍스트 실시간 동기화
-  socket.on("clipboard-sync", (payload) => {
-    console.log(`📋 Clipboard Sync -> Room: ${payload.targetRoom}`);
-    socket.to(payload.targetRoom).emit("clipboard-sync", payload);
+  // 6. 클립보드 텍스트 실시간 동기화 (게스트끼리는 전달하지 않는다)
+  onMessage("clipboard-sync", (payload) => {
+    const room = rooms.get(payload.targetRoom);
+    if (room && room.hostSocketId === socket.id) {
+      for (const guestId of room.guests) io.to(guestId).emit("clipboard-sync", payload);
+      return;
+    }
+    const host = hostFor(socket, payload.targetRoom);
+    if (host) io.to(host).emit("clipboard-sync", payload);
   });
 
   // 7. 화질 및 FPS 실시간 변경 요청
-  socket.on("quality-change", (payload) => {
-    console.log(
-      `⚡ Quality Change -> Room: ${payload.targetRoom} (FPS: ${payload.fps}, Quality: ${payload.quality}%)`
-    );
-    socket.to(payload.targetRoom).emit("quality-change", payload);
+  onMessage("quality-change", (payload) => {
+    const host = hostFor(socket, payload.targetRoom);
+    if (host) io.to(host).emit("quality-change", payload);
   });
 
   // 8. RTT(지연시간) 측정을 위한 Ping
@@ -391,18 +394,8 @@ io.on("connection", (socket) => {
   });
 
   // 9. 게스트 명시적 세션 종료 처리
-  socket.on("guest-disconnect", ({ roomId }) => {
-    console.log(`👋 Guest (${socket.id}) ended session for Room: ${roomId}`);
-    const targetRoomId = roomId || socket.data.joinedRoomId;
-    if (targetRoomId) {
-      const room = rooms.get(targetRoomId);
-      if (room && room.guests) {
-        room.guests.delete(socket.id);
-      }
-      socket.to(targetRoomId).emit("guest-disconnected", { guestId: socket.id });
-      socket.leave(targetRoomId);
-    }
-    delete socket.data.joinedRoomId;
+  onMessage("guest-disconnect", ({ roomId }) => {
+    leaveRoom(roomId || socket.data.joinedRoomId);
   });
 
   // 10. 소켓 연결 해제 처리 (Host 또는 Guest 종료)
@@ -410,34 +403,31 @@ io.on("connection", (socket) => {
     console.log(`❌ Client disconnected: ${socket.id}`);
 
     // 1) 호스트인 경우 방 정리
-    for (const [roomId, room] of rooms.entries()) {
+    for (const [roomId, room] of [...rooms]) {
+      room.waitingHosts.delete(socket.id);
       if (room.hostSocketId === socket.id) {
         room.online = false;
-        socket.to(roomId).emit("host-offline", { roomId });
+        for (const guestId of room.guests) io.to(guestId).emit("host-offline", { roomId });
         rooms.delete(roomId);
         console.log(`🛑 Host disconnected, Room closed: ${roomId}`);
+        // 가장 최근 등록이 이어받고 나머지는 다시 기다린다.
+        for (const takeOver of [...room.waitingHosts.values()].reverse()) takeOver();
       }
     }
 
     // 2) 게스트인 경우 세션 정리
-    const joinedRoomId = socket.data.joinedRoomId;
-    if (joinedRoomId) {
-      const room = rooms.get(joinedRoomId);
-      if (room && room.guests) {
-        room.guests.delete(socket.id);
-      }
-      socket.to(joinedRoomId).emit("guest-disconnected", { guestId: socket.id });
-      console.log(`👋 Guest (${socket.id}) disconnected from Room: ${joinedRoomId}`);
-    } else {
-      for (const [roomId, room] of rooms.entries()) {
-        if (room.guests && room.guests.has(socket.id)) {
-          room.guests.delete(socket.id);
-          socket.to(roomId).emit("guest-disconnected", { guestId: socket.id });
-          console.log(
-            `👋 Guest (${socket.id}) disconnected from Room (guest Set match): ${roomId}`
-          );
-        }
-      }
-    }
+    for (const roomId of rooms.keys()) leaveRoom(roomId);
   });
+
+  function leaveRoom(roomId) {
+    const host = hostFor(socket, roomId);
+    if (!host) return;
+    rooms.get(roomId).guests.delete(socket.id);
+    io.to(host).emit("guest-disconnected", { guestId: socket.id });
+    console.log(`👋 Guest (${socket.id}) left Room: ${roomId}`);
+  }
 });
+
+if (require.main === module) start();
+
+module.exports = { server, io };
