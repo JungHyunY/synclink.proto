@@ -29,6 +29,8 @@ import {
   Eye,
   EyeOff,
   RefreshCw,
+  Gauge,
+  Command,
   Server,
   Edit2,
   X,
@@ -4527,41 +4529,11 @@ function App() {
 
           {/* 지능형 재연결 안내 배너 */}
           {reconnectNotice && (
-            <div
-              style={{
-                position: "absolute",
-                top: "16px",
-                left: "50%",
-                transform: "translateX(-50%)",
-                zIndex: 9999,
-                background: "rgba(220, 38, 38, 0.92)",
-                backdropFilter: "blur(8px)",
-                color: "#fff",
-                padding: "8px 16px",
-                borderRadius: "20px",
-                fontSize: "0.85rem",
-                display: "flex",
-                alignItems: "center",
-                gap: "10px",
-                boxShadow: "0 4px 20px rgba(0,0,0,0.4)",
-              }}
-            >
-              <Activity className="animate-spin" size={16} />
+            <div className="reconnect-notice" role="status">
+              <RefreshCw className="spin" size={16} />
               <span>{reconnectNotice}</span>
-              <button
-                onClick={() => endSession()}
-                style={{
-                  background: "rgba(255, 255, 255, 0.25)",
-                  border: "none",
-                  color: "#fff",
-                  borderRadius: "12px",
-                  padding: "2px 8px",
-                  fontSize: "0.75rem",
-                  cursor: "pointer",
-                  fontWeight: "bold",
-                }}
-              >
-                취소
+              <button type="button" onClick={endSession}>
+                세션 종료
               </button>
             </div>
           )}
@@ -4590,14 +4562,12 @@ function App() {
               <div className="toolbar-badge">
                 <div className="status-dot-sm online" />
                 <span>{sessionDeviceName || formatDeviceId(sessionRoomId)}</span>
-                <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginLeft: "4px" }}>({status})</span>
               </div>
 
               {ping !== null && (
                 <div className="toolbar-badge" style={{ color: ping < 50 ? "#34d399" : "#f59e0b" }}>
                   <Activity size={14} />
                   <span>{ping} ms</span>
-                  <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginLeft: "4px" }}>• {sessionFps} FPS</span>
                 </div>
               )}
 
@@ -4615,28 +4585,29 @@ function App() {
                   <button
                     className={`toolbar-btn ${sessionQuality === 95 ? "active" : ""}`}
                     onClick={() => applyQualityPreset(95, 60)}
-                    title="초고화질 (60 FPS)"
+                    title="고화질"
                   >
                     <Zap size={14} />
-                    <span>Ultra 60fps</span>
+                    <span className="toolbar-label">고화질</span>
                   </button>
 
                   <button
                     className={`toolbar-btn ${sessionQuality === 65 ? "active" : ""}`}
                     onClick={() => applyQualityPreset(65, 30)}
-                    title="균형 화질 (30 FPS)"
+                    title="속도 우선 (화질을 낮춰 더 부드럽게)"
                   >
-                    <span>Balanced</span>
+                    <Gauge size={14} />
+                    <span className="toolbar-label">속도 우선</span>
                   </button>
 
                   {/* 모니터 전환 */}
                   <button
                     className="toolbar-btn"
                     onClick={() => switchRemoteMonitor(sessionMonitor === 0 ? 1 : 0)}
-                    title="화면 전환"
+                    title={`모니터 전환 (현재 ${sessionMonitor + 1}번)`}
                   >
                     <Monitor size={14} />
-                    <span>Display {sessionMonitor + 1}</span>
+                    <span>{sessionMonitor + 1}</span>
                   </button>
 
                   {/* 클립보드 동기화 상태 */}
@@ -4646,7 +4617,7 @@ function App() {
                     title="클립보드 자동 동기화 토글"
                   >
                     <Clipboard size={14} />
-                    <span>클립보드</span>
+                    <span className="toolbar-label">클립보드</span>
                   </button>
 
                   {/* 프라이버시 블랙스크린 (커튼 모드) */}
@@ -4655,8 +4626,8 @@ function App() {
                     onClick={() => toggleBlackScreen(!isBlackScreen)}
                     title="호스트 현장 모니터 화면 가리기 (프라이버시 모드)"
                   >
-                    <EyeOff size={14} color={isBlackScreen ? "#34d399" : "#94a3b8"} />
-                    <span>{isBlackScreen ? "화면 가림 On" : "프라이버시"}</span>
+                    <EyeOff size={14} />
+                    <span className="toolbar-label">화면 가림</span>
                   </button>
 
                   {/* 원격 마우스 커서 표시 토글 */}
@@ -4665,8 +4636,8 @@ function App() {
                     onClick={() => setShowVirtualCursor(!showVirtualCursor)}
                     title="원격 마우스 포인터 표시 On/Off"
                   >
-                    <MousePointer size={14} color={showVirtualCursor ? "#38bdf8" : "#94a3b8"} />
-                    <span>{showVirtualCursor ? "커서 On" : "커서 Off"}</span>
+                    <MousePointer size={14} />
+                    <span className="toolbar-label">커서</span>
                   </button>
 
                   {/* 한/영 전환 퀵 버튼 */}
@@ -4680,7 +4651,6 @@ function App() {
                     }}
                     title="한/영 입력 전환 (Windows: 한영키 / Mac: Ctrl+Space)"
                   >
-                    <span style={{ fontWeight: 800, fontSize: "0.8rem", color: "#38bdf8" }}>한/A</span>
                     <span>한/영</span>
                   </button>
 
@@ -4690,14 +4660,12 @@ function App() {
                     onClick={() => setIsManualMacMode(!isMacSession)}
                     title={
                       isMacSession
-                        ? "🍎 Mac 단축키 모드 켜짐 (Windows Ctrl 키를 Mac Cmd ⌘ 키로 자동 매핑). 클릭하여 Win 모드로 전환"
-                        : "⊞ Windows 단축키 모드. 클릭하여 Mac 단축키 모드(Ctrl ➔ Cmd ⌘)로 전환"
+                        ? "Mac 단축키 모드 켜짐 (Windows Ctrl 키를 Mac Cmd ⌘ 키로 자동 매핑). 클릭하여 Win 모드로 전환"
+                        : "Windows 단축키 모드. 클릭하여 Mac 단축키 모드(Ctrl ➔ Cmd ⌘)로 전환"
                     }
                   >
-                    <span style={{ fontWeight: 800, fontSize: "0.8rem", color: isMacSession ? "#38bdf8" : "#94a3b8" }}>
-                      {isMacSession ? "🍎 Mac" : "⊞ Win"}
-                    </span>
-                    <span>{isMacSession ? "Cmd 매핑" : "Ctrl 모드"}</span>
+                    <Command size={14} />
+                    <span>{isMacSession ? "Mac 키" : "Win 키"}</span>
                   </button>
 
                   {/* 원격 단축키 퀵 전송 메뉴 */}
@@ -4708,7 +4676,7 @@ function App() {
                       title="단축키 퀵 전송 메뉴"
                     >
                       <Keyboard size={14} />
-                      <span>단축키</span>
+                      <span className="toolbar-label">단축키</span>
                     </button>
 
                     {showShortcutsMenu && (
@@ -4881,23 +4849,6 @@ function App() {
 
               <div className="toolbar-divider" />
 
-              {/* AI 스마트 클립보드 도우미 버튼 */}
-              <button
-                className="toolbar-btn"
-                style={{
-                  color: "var(--text-main)",
-                  borderColor: "var(--card-border)",
-                  background: "var(--input-bg)",
-                }}
-                onClick={() => openAiAssistant()}
-                title="AI 스마트 클립보드 도우미 (Ctrl+Space)"
-              >
-                <Sparkles size={14} color="var(--primary)" />
-                <span style={{ fontWeight: 600 }}>AI 클립보드</span>
-              </button>
-
-              <div className="toolbar-divider" />
-
               {/* 툴바 위치 변경 버튼 */}
               <div style={{ position: "relative" }}>
                 <button
@@ -4906,7 +4857,7 @@ function App() {
                   title="툴바 위치 변경"
                 >
                   <Move size={14} />
-                  <span>위치</span>
+                  <span className="toolbar-label">위치</span>
                 </button>
 
                 {showPosMenu && (
@@ -4938,7 +4889,7 @@ function App() {
                         setShowPosMenu(false);
                       }}
                     >
-                      <span>⬆️ 상단 중앙</span>
+                      <span>상단 중앙</span>
                     </button>
                     <button
                       className={`shortcut-item-btn ${toolbarPosition === "top-left" ? "active-border" : ""}`}
@@ -4947,7 +4898,7 @@ function App() {
                         setShowPosMenu(false);
                       }}
                     >
-                      <span>↖️ 상단 좌측</span>
+                      <span>상단 좌측</span>
                     </button>
                     <button
                       className={`shortcut-item-btn ${toolbarPosition === "top-right" ? "active-border" : ""}`}
@@ -4956,7 +4907,7 @@ function App() {
                         setShowPosMenu(false);
                       }}
                     >
-                      <span>↗️ 상단 우측</span>
+                      <span>상단 우측</span>
                     </button>
                     <button
                       className={`shortcut-item-btn ${toolbarPosition === "bottom-center" ? "active-border" : ""}`}
@@ -4965,21 +4916,11 @@ function App() {
                         setShowPosMenu(false);
                       }}
                     >
-                      <span>⬇️ 하단 중앙</span>
+                      <span>하단 중앙</span>
                     </button>
                   </div>
                 )}
               </div>
-
-              {/* 새 탭 열기 (다른 PC 동시 제어) */}
-              <button
-                className="toolbar-btn"
-                onClick={handleNewConnectionRequest}
-                title="새 세션 탭 열기 (대시보드로 이동하여 추가 PC 동시 연결/분할 제어, 단축키: Ctrl+T)"
-              >
-                <Plus size={14} />
-                <span>새 탭</span>
-              </button>
 
               {/* 툴바 최소화 버튼 */}
               <button
