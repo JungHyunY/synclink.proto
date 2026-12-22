@@ -360,7 +360,8 @@ pub fn init_kvm(app_handle: AppHandle) {
                     }
                     rdev::EventType::Wheel { delta_y, .. } => {
                         let _ = app_clone_input.emit("kvm-mouse-wheel", serde_json::json!({
-                            "deltaY": delta_y
+                            // rdev는 위로 굴릴 때 양수다. 받는 쪽이 쓰는 브라우저 기준(아래로 100)에 맞춘다.
+                            "deltaY": delta_y * -100
                         }));
                     }
                     rdev::EventType::KeyPress(key) => {

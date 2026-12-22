@@ -8,15 +8,13 @@ use base64::{engine::general_purpose, Engine as _};
 use std::thread;
 use std::time::Duration;
 use image::ColorType;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 static CAPTURE_SESSION_ID: AtomicUsize = AtomicUsize::new(0);
 static CAPTURE_FPS: AtomicUsize = AtomicUsize::new(30);
 static CAPTURE_QUALITY: AtomicUsize = AtomicUsize::new(50);
-pub(crate) static IS_MOUSE_DOWN: AtomicBool = AtomicBool::new(false);
-pub(crate) static MOUSE_BUTTON_STATE: AtomicU8 = AtomicU8::new(0); // 0: None, 1: Left, 2: Right, 3: Middle
 
 // --- 키보드 매핑 ---
 fn str_to_key(key_str: &str) -> Option<Key> {
@@ -277,68 +275,61 @@ fn remote_mouse_move(x: f64, y: f64, monitor_index: usize) {
     }
 }
 
-#[command]
-fn remote_mouse_click(button: String, x: Option<f64>, y: Option<f64>, monitor_index: Option<usize>) {
-    if let (Some(px), Some(py)) = (x, y) {
-        remote_mouse_move(px, py, monitor_index.unwrap_or(0));
-        thread::sleep(Duration::from_millis(20));
-    }
-
-    let btn = match button.as_str() {
+fn button_from(name: &str) -> Button {
+    match name {
         "right" => Button::Right,
         "middle" => Button::Middle,
         _ => Button::Left,
-    };
-    
-    // 1. 누른다
-    IS_MOUSE_DOWN.store(true, Ordering::SeqCst);
-    if let Err(e) = simulate(&EventType::ButtonPress(btn)) {
-        eprintln!("⚠️ rdev ButtonPress error: {:?}", e);
     }
-    
-    // 2. 0.05초 대기 (OS가 인식할 시간을 줌)
-    thread::sleep(Duration::from_millis(50));
-    
-    // 3. 뗀다
-    IS_MOUSE_DOWN.store(false, Ordering::SeqCst);
-    MOUSE_BUTTON_STATE.store(0, Ordering::SeqCst);
-    if let Err(e) = simulate(&EventType::ButtonRelease(btn)) {
-        eprintln!("⚠️ rdev ButtonRelease error: {:?}", e);
+}
+
+/// 좌표가 있으면 커서를 먼저 그곳으로 옮기고, 버튼을 누르거나 뗀다.
+fn set_mouse_button(button: Button, pressed: bool, x: Option<f64>, y: Option<f64>, monitor_index: Option<usize>) {
+    let monitor_index = monitor_index.unwrap_or(0);
+    let target = x.zip(y);
+    if let Some((x, y)) = target {
+        remote_mouse_move(x, y, monitor_index);
     }
+
+    #[cfg(target_os = "macos")]
+    {
+        let position = target
+            .and_then(|(x, y)| desktop_position(x, y, monitor_index))
+            .or_else(kvm_manager::get_os_cursor_pos);
+        if let Some(position) = position {
+            if pressed {
+                mac_mouse::press(button, position);
+            } else {
+                mac_mouse::release(button, position);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let event = if pressed { EventType::ButtonPress(button) } else { EventType::ButtonRelease(button) };
+        if let Err(e) = simulate(&event) {
+            eprintln!("⚠️ rdev {:?} error: {:?}", event, e);
+        }
+    }
+}
+
+#[command]
+fn remote_mouse_click(button: String, x: Option<f64>, y: Option<f64>, monitor_index: Option<usize>) {
+    let button = button_from(&button);
+    set_mouse_button(button, true, x, y, monitor_index);
+    thread::sleep(Duration::from_millis(50)); // OS가 클릭으로 인식할 시간을 준다
+    set_mouse_button(button, false, x, y, monitor_index);
 }
 
 #[command]
 fn remote_mouse_down(button: String, x: Option<f64>, y: Option<f64>, monitor_index: Option<usize>) {
-    if let (Some(px), Some(py)) = (x, y) {
-        remote_mouse_move(px, py, monitor_index.unwrap_or(0));
-    }
-    let (btn, btn_code) = match button.as_str() {
-        "right" => (Button::Right, 2u8),
-        "middle" => (Button::Middle, 3u8),
-        _ => (Button::Left, 1u8),
-    };
-    IS_MOUSE_DOWN.store(true, Ordering::SeqCst);
-    MOUSE_BUTTON_STATE.store(btn_code, Ordering::SeqCst);
-    if let Err(e) = simulate(&EventType::ButtonPress(btn)) {
-        eprintln!("⚠️ rdev ButtonPress error: {:?}", e);
-    }
+    set_mouse_button(button_from(&button), true, x, y, monitor_index);
 }
 
 #[command]
 fn remote_mouse_up(button: String, x: Option<f64>, y: Option<f64>, monitor_index: Option<usize>) {
-    if let (Some(px), Some(py)) = (x, y) {
-        remote_mouse_move(px, py, monitor_index.unwrap_or(0));
-    }
-    let btn = match button.as_str() {
-        "right" => Button::Right,
-        "middle" => Button::Middle,
-        _ => Button::Left,
-    };
-    IS_MOUSE_DOWN.store(false, Ordering::SeqCst);
-    MOUSE_BUTTON_STATE.store(0, Ordering::SeqCst);
-    if let Err(e) = simulate(&EventType::ButtonRelease(btn)) {
-        eprintln!("⚠️ rdev ButtonRelease error: {:?}", e);
-    }
+    set_mouse_button(button_from(&button), false, x, y, monitor_index);
 }
 
 #[command]
@@ -1118,6 +1109,8 @@ fn open_external_url(url: String) -> Result<(), String> {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod click_count;
 mod kvm_manager;
 #[cfg(target_os = "macos")]
 mod mac_mouse;
@@ -1160,30 +1153,47 @@ fn remote_mouse_move_relative(dx: f64, dy: f64) {
         let new_x = (cur_x + dx).clamp(0.0, sw);
         let new_y = (cur_y + dy).clamp(0.0, sh);
         kvm_manager::set_os_cursor_pos(new_x, new_y);
+        #[cfg(target_os = "macos")]
+        mac_mouse::move_to(new_x, new_y); // 버튼을 누른 채 움직이면 끌기가 되어야 한다
+        #[cfg(not(target_os = "macos"))]
         let _ = simulate(&EventType::MouseMove { x: new_x, y: new_y });
     }
 }
 
+/// 브라우저의 deltaY(아래로 굴리면 양수, 한 칸에 약 100)를 OS의 휠 값(위로 굴리면 양수)으로 바꾼다.
+fn wheel_step(delta_y: i64, in_pixels: bool) -> i64 {
+    if in_pixels {
+        return (-delta_y).clamp(-2000, 2000);
+    }
+    let ticks = match delta_y.abs() {
+        0 => 0,
+        magnitude => (magnitude / 40).clamp(1, 8),
+    };
+    -delta_y.signum() * ticks
+}
+
 #[command]
 fn remote_mouse_wheel(delta_y: i64) {
-    // 브라우저 e.deltaY는 아래로 굴릴 때 양수(+100~+120), 위로 굴릴 때 음수(-100~-120)입니다.
-    // OS 레벨 휠 시뮬레이션:
-    // macOS (rdev CoreGraphics CGEventCreateScrollWheelEvent): 양수가 위(Scroll Up), 음수가 아래(Scroll Down)
-    // 따라서 브라우저 양수(아래) -> OS 음수(아래), 브라우저 음수(위) -> OS 양수(위)로 반전시킵니다.
-    // 또한 브라우저 deltaY(100단위)를 OS 스크롤 틱 단위(1~5틱)로 정규화합니다.
-    let magnitude = delta_y.abs();
-    let ticks = if magnitude >= 100 {
-        (magnitude / 40).clamp(1, 8)
-    } else if magnitude > 0 {
-        1
-    } else {
-        0
-    };
+    // rdev는 macOS에서 픽셀 단위로, Windows에서는 휠 칸 단위로 굴린다.
+    let step = wheel_step(delta_y, cfg!(target_os = "macos"));
+    if step != 0 {
+        let _ = simulate(&EventType::Wheel { delta_x: 0, delta_y: step });
+    }
+}
 
-    if ticks > 0 {
-        // macOS 및 일반적인 OS 기준: delta_y가 양수(아래)일 때 OS는 음수(-) 틱, delta_y가 음수(위)일 때 OS는 양수(+) 틱
-        let scroll_step = if delta_y > 0 { -ticks } else { ticks };
-        let _ = simulate(&EventType::Wheel { delta_x: 0, delta_y: scroll_step });
+#[cfg(test)]
+mod tests {
+    use super::wheel_step;
+
+    #[test]
+    fn one_wheel_notch_scrolls_one_hundred_pixels_on_macos() {
+        assert_eq!(wheel_step(100, true), -100);
+        assert_eq!(wheel_step(-100, true), 100);
+    }
+
+    #[test]
+    fn windows_keeps_scrolling_in_notches() {
+        assert_eq!([100, -100, 3, 0, 5000].map(|d| wheel_step(d, false)), [-2, 2, -1, 0, -8]);
     }
 }
 
