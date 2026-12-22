@@ -199,13 +199,6 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
         y,
         monitorIndex: sessionMonitor,
       });
-    } else if (type === "contextmenu") {
-      sendControlEvent({
-        type: "contextmenu",
-        x,
-        y,
-        monitorIndex: sessionMonitor,
-      });
     }
   };
 
@@ -539,8 +532,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
         className="video-wrapper"
         tabIndex={0}
         onContextMenu={(e) => {
-          e.preventDefault();
-          handleRemoteInput(e, "contextmenu");
+          e.preventDefault(); // 오른쪽 클릭은 onPointerDown/Up에서 이미 보냈다
         }}
         onPointerDown={(e) => {
           try {

@@ -1,4 +1,5 @@
 import { io, Socket } from "socket.io-client";
+import { RECONNECT_DELAYS_MS, Reconnector } from "./reconnector";
 import { RemoteSession } from "../types/session";
 
 const ICE_SERVERS = {
@@ -109,7 +110,32 @@ export function startSecondarySession({
     }
   };
 
+  const setStatus = (status: string) => {
+    sessionObj.status = status;
+    onStatusChange(status);
+  };
+
+  const authenticate = () => {
+    socket?.emit("auth-connect", { roomId: sessionObj.roomId, password: targetPin, mode });
+  };
+
+  const reconnector = new Reconnector({
+    onWaiting: (attempt) => setStatus(`재연결 중 (${attempt}/${RECONNECT_DELAYS_MS.length})`),
+    connect: () => {
+      peer?.close();
+      peer = null;
+      if (socket?.connected) authenticate();
+    },
+    onGiveUp: () => close(),
+  });
+  reconnector.start();
+
+  const onHostMessage = (message: MessageEvent) => {
+    if (JSON.parse(message.data).type === "session-replaced") close(); // 다른 사용자가 이 기기에 접속했다
+  };
+
   const createPeer = (hostTargetId: string) => {
+    peer?.close();
     const pc = new RTCPeerConnection(ICE_SERVERS);
     peer = pc;
     sessionObj.peer = pc;
@@ -120,9 +146,11 @@ export function startSecondarySession({
     const ctrl = pc.createDataChannel("synclink-control", { ordered: true });
     controlChannel = ctrl;
     sessionObj.controlChannel = ctrl;
+    ctrl.onmessage = onHostMessage;
 
     pc.ondatachannel = (e) => {
       if (e.channel.label === "synclink-control") {
+        e.channel.onmessage = onHostMessage;
         controlChannel = e.channel;
         sessionObj.controlChannel = e.channel;
       }
@@ -159,15 +187,12 @@ export function startSecondarySession({
 
     pc.onconnectionstatechange = () => {
       console.log(`[SecondarySession ${sessionId}] WebRTC state:`, pc.connectionState);
+      if (peer !== pc) return; // 이미 새 연결로 바뀐 뒤 늦게 온 이벤트
       if (pc.connectionState === "connected") {
-        sessionObj.status = "Connected";
-        onStatusChange("Connected");
-      } else if (
-        pc.connectionState === "disconnected" ||
-        pc.connectionState === "failed" ||
-        pc.connectionState === "closed"
-      ) {
-        close();
+        reconnector.connected();
+        setStatus("Connected");
+      } else if (pc.connectionState === "disconnected" || pc.connectionState === "failed") {
+        reconnector.lost();
       }
     };
 
@@ -178,28 +203,26 @@ export function startSecondarySession({
   socket = io(serverUrl, {
     transports: ["websocket", "polling"],
     timeout: 8000,
-    reconnectionAttempts: 5,
   });
   sessionObj.socket = socket;
 
   socket.on("connect", () => {
     console.log(`[SecondarySession ${sessionId}] Socket connected:`, socket?.id);
-    socket?.emit("auth-connect", {
-      roomId: sessionObj.roomId,
-      password: targetPin,
-      mode,
-    });
+    // 서버와의 연결만 끊겼다 돌아온 것이면 살아 있는 P2P 세션을 그대로 쓴다.
+    if (peer?.connectionState !== "connected") authenticate();
   });
 
   socket.on("auth-response", (res: any) => {
     if (res.success && res.roomId) {
       sessionObj.deviceName = res.deviceName || `PC ${res.roomId}`;
-      sessionObj.status = "Authenticating WebRTC...";
-      onStatusChange("Authenticating WebRTC...");
+      setStatus("Authenticating WebRTC...");
     } else {
       console.warn(`[SecondarySession ${sessionId}] Auth failed:`, res.error);
-      sessionObj.status = res.error || "Auth Failed";
-      onStatusChange(sessionObj.status);
+      if (reconnector.active && res.error?.includes("오프라인")) {
+        reconnector.lost();
+        return;
+      }
+      setStatus(res.error || "Auth Failed");
       close();
     }
   });
@@ -247,9 +270,8 @@ export function startSecondarySession({
     }
   });
 
-  socket.on("host-disconnected", () => {
-    console.log(`[SecondarySession ${sessionId}] Host disconnected`);
-    close();
+  socket.on("host-offline", () => {
+    if (peer?.connectionState !== "connected") reconnector.lost();
   });
 
   socket.on("disconnect", () => {
@@ -286,6 +308,7 @@ export function startSecondarySession({
   };
 
   const close = () => {
+    reconnector.stop();
     clearInterval(pingInterval);
     if (peer) {
       peer.close();

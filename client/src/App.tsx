@@ -58,6 +58,7 @@ import { NewSessionTab } from "./components/NewSessionTab";
 import { GuideModal } from "./components/GuideModal";
 import { TabItem, LayoutMode, ActivePane, RemoteSession, PendingNewSession } from "./types/session";
 import { startSecondarySession } from "./services/secondarySession";
+import { RECONNECT_DELAYS_MS, Reconnector } from "./services/reconnector";
 
 const DEFAULT_SERVER_URL = "";
 const ICE_SERVERS = {
@@ -125,6 +126,9 @@ function preferH264(sdp: string): string {
   lines[mVideoIndex] = `${header.join(" ")} ${[...h264Payloads, ...otherPayloads].join(" ")}`;
   return lines.join("\r\n");
 }
+
+/** 호스트가 연결이 끊긴 게스트를 기다리는 시간. */
+const GUEST_RETURN_MS = 10_000;
 
 function normalizeServerUrl(rawUrl: string): string {
   let trimmed = rawUrl.trim();
@@ -368,11 +372,25 @@ function App() {
     localStorage.setItem("synclink_mac_mode", String(isManualMacMode));
   }, [isManualMacMode]);
 
-  // ─── 지능형 지수 백오프 자동 재연결 (Exponential Backoff Auto-Reconnect) State & Refs ───
-  const reconnectAttemptsRef = useRef(0);
-  const reconnectTimeoutRef = useRef<any>(null);
-  const isExplicitDisconnectRef = useRef(false);
+  // ─── 끊긴 기본 세션 자동 재연결 ───
+  const primaryTargetRef = useRef<{ id: string; pin: string } | null>(null);
   const [reconnectNotice, setReconnectNotice] = useState<string | null>(null);
+  const reconnectorRef = useRef<Reconnector>(null!);
+  reconnectorRef.current ??= new Reconnector({
+    onWaiting: (attempt, delayMs) => {
+      setStatus("Reconnecting");
+      setReconnectNotice(`연결이 끊겨 ${delayMs / 1000}초 후 다시 연결합니다 (${attempt}/${RECONNECT_DELAYS_MS.length})`);
+    },
+    connect: () => {
+      peerRef.current?.close();
+      peerRef.current = null;
+      if (socketRef.current?.connected) requestPrimarySession();
+    },
+    onGiveUp: () => {
+      endSession();
+      showDialog({ type: "error", title: "연결 끊김", message: "원격 기기에 다시 연결하지 못했습니다. 기기가 켜져 있고 네트워크에 연결되어 있는지 확인해 주세요." });
+    },
+  });
 
   // Dark / Light Theme State
   const [theme, setTheme] = useState<"dark" | "light">(() => {
@@ -1022,6 +1040,8 @@ function App() {
   const captureCanvasRef = useRef<HTMLCanvasElement>(null);
   const isHostRef = useRef(false);
   const connectedGuestIdRef = useRef<string | null>(null);
+  const guestLostTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const heldInputsRef = useRef(new Map<string, any>());
   const isScreenCapturingRef = useRef(false);
   const autoHostStandbyRef = useRef(autoHostStandby);
   const candidateQueue = useRef<RTCIceCandidate[]>([]);
@@ -1271,6 +1291,8 @@ function App() {
   // Handle Guest Disconnection (For Host: release capture and maintain standby)
   const handleHostGuestDisconnected = async () => {
     console.log("👋 Guest disconnected (cleaning up WebRTC & screen capture)");
+    clearTimeout(guestLostTimerRef.current);
+    releaseHeldInputs();
     connectedGuestIdRef.current = null;
     peerRef.current?.close();
     peerRef.current = null;
@@ -1301,11 +1323,31 @@ function App() {
     }
   };
 
+  // 게스트가 키나 버튼을 누른 채 끊기면 이 PC에 계속 눌린 상태로 남으므로 모두 뗀다.
+  const releaseHeldInputs = () => {
+    const releases = [...heldInputsRef.current.values()];
+    heldInputsRef.current.clear();
+    releases.forEach((release) => executeControlEvent(release));
+  };
+
+  const trackHeldInput = (payload: any) => {
+    if (payload.type === "keydown" || payload.type === "keyup") {
+      const id = `key:${payload.code || payload.key}`;
+      if (payload.type === "keydown") heldInputsRef.current.set(id, { ...payload, type: "keyup" });
+      else heldInputsRef.current.delete(id);
+    } else if (payload.type === "mousedown" || payload.type === "mouseup") {
+      const id = `button:${payload.button}`;
+      if (payload.type === "mousedown") heldInputsRef.current.set(id, { type: "mouseup", button: payload.button });
+      else heldInputsRef.current.delete(id);
+    }
+  };
+
   // Unified Remote Control Event Executor (Host side: executes OS input from DataChannel or WebSocket)
   const executeControlEvent = async (payload: any) => {
     // 오직 메인 창만 원격 입력(키보드/마우스)을 OS에 실행 (서브 창이 열려 있어도 중복 입력 원천 차단)
     if (!isMainWindow) return;
     if (isHostRef.current) {
+      trackHeldInput(payload);
       try {
         if (payload.type === "mousemove") {
           if (payload.monitorIndex !== undefined && payload.monitorIndex !== activeMonitorRef.current) {
@@ -1412,6 +1454,12 @@ function App() {
               console.error("Failed to set clipboard via DataChannel:", err);
             }
           }
+          return;
+        }
+        if (payload.type === "session-replaced") {
+          if (isHostRef.current) return;
+          endSession();
+          showDialog({ type: "info", title: "연결 종료", message: "다른 사용자가 이 기기에 접속하여 연결이 종료되었습니다." });
           return;
         }
         executeControlEvent(payload);
@@ -1535,59 +1583,22 @@ function App() {
       }
     };
     peer.onconnectionstatechange = () => {
+      if (peerRef.current !== peer) return; // 이미 새 연결로 바뀐 뒤 늦게 온 이벤트
       console.log("📡 WebRTC Connection State:", peer.connectionState);
       if (peer.connectionState === "connected") {
+        clearTimeout(guestLostTimerRef.current);
         setStatus("Connected");
         setIsConnected(true);
-        reconnectAttemptsRef.current = 0;
+        reconnectorRef.current.connected();
         setReconnectNotice(null);
-        if (reconnectTimeoutRef.current) {
-          clearTimeout(reconnectTimeoutRef.current);
-          reconnectTimeoutRef.current = null;
-        }
-      } else if (
-        peer.connectionState === "disconnected" ||
-        peer.connectionState === "failed"
-      ) {
-        if (isHostRef.current) {
-          handleHostGuestDisconnected();
-        } else if (!isExplicitDisconnectRef.current && targetId && targetPin) {
-          // 지능형 지수 백오프 자동 재연결 루틴 (1.5s, 3s, 6s)
-          if (reconnectAttemptsRef.current < 3) {
-            reconnectAttemptsRef.current += 1;
-            const attempt = reconnectAttemptsRef.current;
-            const delay = Math.min(1500 * Math.pow(2, attempt - 1), 6000);
-            const notice = `네트워크 불안정 감지: ${delay / 1000}초 후 자동 복구 시도 (${attempt}/3)...`;
-            console.warn(`[SyncLink] ${notice}`);
-            setStatus("Reconnecting");
-            setReconnectNotice(notice);
-
-            if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
-            reconnectTimeoutRef.current = setTimeout(() => {
-              if (!isExplicitDisconnectRef.current) {
-                try {
-                  peerRef.current?.close();
-                  peerRef.current = null;
-                } catch {}
-                connectToDevice(targetId, targetPin);
-              }
-            }, delay);
-          } else {
-            console.warn("[SyncLink] 최대 재연결 시도 횟수(3회) 초과");
-            setReconnectNotice("재연결 실패. 세션을 종료합니다.");
-            setTimeout(() => {
-              endSession();
-            }, 1800);
-          }
-        } else {
-          endSession();
-        }
-      } else if (peer.connectionState === "closed") {
-        if (isHostRef.current) {
-          handleHostGuestDisconnected();
-        } else {
-          endSession();
-        }
+      } else if (!isHostRef.current) {
+        if (peer.connectionState === "disconnected" || peer.connectionState === "failed") reconnectorRef.current.lost();
+      } else if (peer.connectionState === "disconnected") {
+        // 잠깐 끊긴 것일 수 있으므로 게스트가 돌아올 시간을 준다.
+        clearTimeout(guestLostTimerRef.current);
+        guestLostTimerRef.current = setTimeout(handleHostGuestDisconnected, GUEST_RETURN_MS);
+      } else if (peer.connectionState === "failed") {
+        handleHostGuestDisconnected();
       }
     };
     return peer;
@@ -1743,8 +1754,11 @@ function App() {
             deviceName: myDeviceName,
             platform: /macintosh|mac os x/i.test(navigator.userAgent) ? "macos" : "windows",
           });
-          isHostRef.current = true;
-          setStatus(autoHostStandbyRef.current ? "Standby" : "Ready");
+          // 다른 PC를 제어하던 중에 서버와 다시 연결된 것이면 게스트 역할을 유지한다.
+          if (!primaryTargetRef.current) {
+            isHostRef.current = true;
+            setStatus(autoHostStandbyRef.current ? "Standby" : "Ready");
+          }
           console.log("🖥️ Auto registered host standby for Room:", myDeviceId);
         }
       }
@@ -1767,6 +1781,18 @@ function App() {
     // 🔑 Guest Auth Response
     socket.on("auth-response", async (res: { success: boolean; error?: string; roomId?: string; deviceName?: string; hostSocketId?: string; platform?: string }) => {
       setIsConnecting(false);
+      if (reconnectorRef.current.active) {
+        // 화면과 탭은 그대로 두고 연결만 되살린다. 오프라인은 서버가 아직 호스트를 다시 등록하지 못한 것일 수 있다.
+        if (!res.success) {
+          if (res.error?.includes("오프라인")) {
+            reconnectorRef.current.lost();
+          } else {
+            endSession();
+            showDialog({ type: "error", title: "연결 끊김", message: res.error || "다시 인증하지 못했습니다." });
+          }
+        }
+        return;
+      }
       if (res.success && res.roomId) {
         setAuthError(null);
         setSessionRoomId(res.roomId);
@@ -1812,6 +1838,8 @@ function App() {
       } else {
         setAuthError(res.error || "인증에 실패했어요.");
         setIsConnected(false);
+        reconnectorRef.current.stop();
+        primaryTargetRef.current = null;
         connectingFromTabRef.current = null;
       }
     });
@@ -1820,6 +1848,17 @@ function App() {
     socket.on("user-connected", async (payload: any) => {
       if (!isHostRef.current) return;
       const guestId = typeof payload === "string" ? payload : payload.guestId;
+      const previousPeer = peerRef.current;
+      const previousChannel = controlChannelRef.current;
+      if (previousPeer && previousChannel?.readyState === "open" && connectedGuestIdRef.current !== guestId) {
+        // 먼저 접속한 게스트가 자동으로 다시 연결해 서로 끊는 일이 없도록 이유를 알린 뒤 닫는다.
+        previousChannel.send(JSON.stringify({ type: "session-replaced" }));
+        setTimeout(() => previousPeer.close(), 500);
+      } else {
+        previousPeer?.close();
+      }
+      clearTimeout(guestLostTimerRef.current);
+      releaseHeldInputs();
       connectedGuestIdRef.current = guestId;
       const requestedMode = (typeof payload === "object" && payload.mode) ? payload.mode : flowModeRef.current;
       setFlowMode(requestedMode);
@@ -1849,7 +1888,6 @@ function App() {
         }
       }
 
-      peerRef.current?.close();
       const peer = createPeerConnection(guestId);
       if (requestedMode !== "flow" && captureCanvasRef.current) {
         const canvas = captureCanvasRef.current;
@@ -1960,14 +1998,10 @@ function App() {
     });
 
     // Host Offline Notification
+    // 서버와의 연결만 끊긴 것이면 P2P 화면과 입력은 계속되므로, P2P까지 끊겼을 때만 다시 연결한다.
     socket.on("host-offline", () => {
-      if (!isHostRef.current) {
-        showDialog({
-          type: "info",
-          title: "연결 종료",
-          message: "호스트와의 원격 제어 연결이 종료되었습니다.",
-        });
-        endSession();
+      if (!isHostRef.current && peerRef.current?.connectionState !== "connected") {
+        reconnectorRef.current.lost();
       }
     });
 
@@ -1999,8 +2033,10 @@ function App() {
         deviceName: myDeviceName,
         platform: /macintosh|mac os x/i.test(navigator.userAgent) ? "macos" : "windows",
       });
-      isHostRef.current = true;
-      setStatus("Standby");
+      if (!primaryTargetRef.current) {
+        isHostRef.current = true;
+        setStatus("Standby");
+      }
       console.log("⚡ Auto Unattended Standby registered for Room:", myDeviceId);
     }
   }, [isMainWindow, autoHostStandby, isServerConnected, myDeviceId, myPin, myDeviceName]);
@@ -2237,19 +2273,19 @@ function App() {
     }
 
     // 기본 세션 연결 시작
-    isExplicitDisconnectRef.current = false;
-    reconnectAttemptsRef.current = 0;
+    primaryTargetRef.current = { id: cleanId, pin };
+    reconnectorRef.current.start();
     setReconnectNotice(null);
-    if (reconnectTimeoutRef.current) {
-      clearTimeout(reconnectTimeoutRef.current);
-      reconnectTimeoutRef.current = null;
-    }
     setIsConnecting(true);
     setAuthError(null);
 
+    requestPrimarySession();
+  };
+
+  const requestPrimarySession = () => {
     socketRef.current?.emit("auth-connect", {
-      roomId: cleanId,
-      password: pin,
+      roomId: primaryTargetRef.current?.id,
+      password: primaryTargetRef.current?.pin,
       mode: flowModeRef.current,
     });
   };
@@ -2534,13 +2570,8 @@ function App() {
   // End Current Session
   const endSession = () => {
     try {
-      isExplicitDisconnectRef.current = true;
-      reconnectAttemptsRef.current = 0;
+      reconnectorRef.current.stop();
       setReconnectNotice(null);
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-        reconnectTimeoutRef.current = null;
-      }
 
       // 1. 전체화면 상태인 경우 즉시 전체화면 해제
       if (document.fullscreenElement) {
@@ -2549,8 +2580,9 @@ function App() {
       setIsFullscreen(false);
 
       // 2. 게스트 연결 종료 알림 전송
-      if (!isHostRef.current && sessionRoomId) {
-        socketRef.current?.emit("guest-disconnect", { roomId: sessionRoomId });
+      if (!isHostRef.current && primaryTargetRef.current) {
+        socketRef.current?.emit("guest-disconnect", { roomId: primaryTargetRef.current.id });
+        primaryTargetRef.current = null;
       }
 
       // 3. WebRTC 피어 및 채널 정리
@@ -2588,6 +2620,9 @@ function App() {
         invoke("set_privacy_mode", { enabled: false }).catch(() => {});
         invoke("restore_host_window").catch(() => {});
       }
+
+      // 다른 PC 제어를 마쳤으면 무인 접속 대기로 돌아간다.
+      if (isMainWindow && autoHostStandbyRef.current) isHostRef.current = true;
 
       // 6. 메인 창은 대시보드 크기로 복구, 서브 윈도우(새 창 세션)는 세션 종료 시 창 자동 닫기
       if (isMainWindow) {
@@ -2728,17 +2763,6 @@ function App() {
       sendControlEvent({
         type: "mouseup",
         button: buttonName,
-        x,
-        y,
-        monitorIndex: sessionMonitor,
-      });
-    } else if (type === "contextmenu") {
-      e.preventDefault();
-      e.stopPropagation();
-      // Safe fallback if mousedown/mouseup wasn't already triggered by browser
-      sendControlEvent({
-        type: "click",
-        button: "right",
         x,
         y,
         monitorIndex: sessionMonitor,
@@ -2905,25 +2929,13 @@ function App() {
       }
     };
 
-    const onGlobalMouseUp = (e: MouseEvent) => {
-      setGuestCursor((prev) => ({ ...prev, clicking: false }));
-      const buttonName = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
-      sendControlEvent({
-        type: "mouseup",
-        button: buttonName,
-        monitorIndex: sessionMonitor,
-      });
-    };
-
     window.addEventListener("keydown", onGlobalKeyDown, { capture: true });
     window.addEventListener("keyup", onGlobalKeyUp, { capture: true });
-    window.addEventListener("mouseup", onGlobalMouseUp);
     window.addEventListener("blur", onWindowBlur);
 
     return () => {
       window.removeEventListener("keydown", onGlobalKeyDown, { capture: true });
       window.removeEventListener("keyup", onGlobalKeyUp, { capture: true });
-      window.removeEventListener("mouseup", onGlobalMouseUp);
       window.removeEventListener("blur", onWindowBlur);
     };
   }, [isConnected, isHostMode, sessionRoomId, sessionMonitor, isMacSession]);
@@ -5114,8 +5126,7 @@ function App() {
                 className="video-wrapper"
                 tabIndex={0}
                 onContextMenu={(e) => {
-                  e.preventDefault();
-                  handleRemoteInput(e, "contextmenu");
+                  e.preventDefault(); // 오른쪽 클릭은 onPointerDown/Up에서 이미 보냈다
                 }}
                 onPointerDown={(e) => {
                   try {
