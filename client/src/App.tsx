@@ -63,6 +63,7 @@ import { TabItem, LayoutMode, ActivePane, RemoteSession, PendingNewSession } fro
 import { startSecondarySession } from "./services/secondarySession";
 import { Guest, HostSession, HostSessionHandlers } from "./services/hostSession";
 import { iceServersOf } from "./services/iceServers";
+import { RELAY_QUALITY_NOTE, watchRelay } from "./services/linkPath";
 import { sendCandidate } from "./services/otherNetworks";
 import { DEFAULT_PIN, generatePin } from "./services/pin";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./services/reconnector";
@@ -318,6 +319,8 @@ function App() {
   const [status, setStatus] = useState("Ready");
   const [sessionFps, setSessionFps] = useState<number>(30);
   const [sessionQuality, setSessionQuality] = useState<number>(65);
+  /** 직접 연결이 막혀 서버 중계를 거치고 있는가. 서버 회선을 아끼려고 고화질을 막는다. */
+  const [isRelayed, setIsRelayed] = useState(false);
   const [sessionMonitor, setSessionMonitor] = useState<number>(0);
   const [autoClipboardSync, setAutoClipboardSync] = useState(true);
   const [copiedNotification, setCopiedNotification] = useState(false);
@@ -2143,6 +2146,7 @@ function App() {
         monitor: sessionMonitor,
         isBlackScreen,
         viewOnly: isViewOnly,
+        relayed: isRelayed,
         guestCursor,
         createdAt: Date.now(),
       }
@@ -2262,6 +2266,9 @@ function App() {
       },
       onClose: () => {
         handleCloseSessionTab(newSessionId);
+      },
+      onRelayed: (relayed) => {
+        setSecondarySessions((prev) => prev.map((s) => (s.id === newSessionId ? { ...s, relayed } : s)));
       },
       onViewOnly: (viewOnly) => {
         setSecondarySessions((prev) => prev.map((s) => (s.id === newSessionId ? { ...s, viewOnly } : s)));
@@ -2907,6 +2914,15 @@ function App() {
     });
   };
 
+  useEffect(() => {
+    if (!isConnected || isHostMode) return;
+    const stop = watchRelay(() => peerRef.current, setIsRelayed);
+    return () => {
+      stop();
+      setIsRelayed(false);
+    };
+  }, [isConnected, isHostMode]);
+
   // ⚡ 2중 분할 화면 전환 시 호스트 스트림 해상도 및 FPS 자동 적응 (Adaptive Split Resolution)
   useEffect(() => {
     if (layoutMode === "split") {
@@ -2920,13 +2936,14 @@ function App() {
     } else {
       // 단일 화면 모드 복귀 시: 원본 1080p Ultra 60fps(quality 95)로 자동 복원
       if (isConnected && !isHostMode) {
-        applyQualityPreset(95, 60);
+        if (isRelayed) applyQualityPreset(65, 30);
+        else applyQualityPreset(95, 60);
       }
       secondaryControllersRef.current.forEach((ctrl) => {
         ctrl.sendControl({ type: "change-quality", quality: 95, fps: 60 });
       });
     }
-  }, [layoutMode, isConnected, isHostMode]);
+  }, [layoutMode, isConnected, isHostMode, isRelayed]);
 
   // Switch Remote Monitor
   const switchRemoteMonitor = (newIndex: number) => {
@@ -4413,12 +4430,15 @@ function App() {
                 <button
                   type="button"
                   className="pane-header-btn"
+                  disabled={isRelayed}
                   onClick={() => {
                     const isUltra = sessionQuality === 95;
                     applyQualityPreset(isUltra ? 65 : 95, isUltra ? 30 : 60);
                   }}
                   title={
-                    sessionQuality === 95
+                    isRelayed
+                      ? RELAY_QUALITY_NOTE
+                      : sessionQuality === 95
                       ? "현재: 1080p Ultra 60fps (클릭하여 720p 분할최적화로 전환)"
                       : "현재: 720p 분할최적화 30fps (클릭하여 1080p Ultra로 전환)"
                   }
@@ -4523,7 +4543,7 @@ function App() {
               {ping !== null && (
                 <div className="toolbar-badge" style={{ color: ping < 50 ? "#34d399" : "#f59e0b" }}>
                   <Activity size={14} />
-                  <span>{ping} ms</span>
+                  <span>{ping} ms{isRelayed && " · 중계"}</span>
                 </div>
               )}
 
@@ -4540,8 +4560,9 @@ function App() {
                   {/* 화질 프리셋 */}
                   <button
                     className={`toolbar-btn ${sessionQuality === 95 ? "active" : ""}`}
+                    disabled={isRelayed}
                     onClick={() => applyQualityPreset(95, 60)}
-                    title="고화질"
+                    title={isRelayed ? RELAY_QUALITY_NOTE : "고화질"}
                   >
                     <Zap size={14} />
                     <span className="toolbar-label">고화질</span>

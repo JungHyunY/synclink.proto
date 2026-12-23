@@ -849,6 +849,18 @@ body {
   color: var(--primary);
 }
 
+.toolbar-btn:disabled,
+.pane-header-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.toolbar-btn:disabled:hover,
+.pane-header-btn:disabled:hover {
+  background: transparent;
+  color: var(--text-muted);
+}
+
 .shortcut-item-btn {
   display: flex;
   align-items: center;

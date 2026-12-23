@@ -1,5 +1,6 @@
 import { io, Socket } from "socket.io-client";
 import { iceServersOf } from "./iceServers";
+import { watchRelay } from "./linkPath";
 import { sendCandidate } from "./otherNetworks";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./reconnector";
 import { RemoteSession } from "../types/session";
@@ -16,6 +17,7 @@ export function startSecondarySession({
   onClose,
   onPing,
   onViewOnly,
+  onRelayed,
 }: {
   sessionId?: string;
   serverUrl: string;
@@ -27,6 +29,7 @@ export function startSecondarySession({
   onClose: () => void;
   onPing: (ms: number) => void;
   onViewOnly: (viewOnly: boolean) => void;
+  onRelayed: (relayed: boolean) => void;
 }): {
   sessionId: string;
   getSession: () => RemoteSession;
@@ -57,6 +60,7 @@ export function startSecondarySession({
     monitor: 0,
     isBlackScreen: false,
     viewOnly: false,
+    relayed: false,
     guestCursor: { x: 0, y: 0, visible: false, clicking: false },
     createdAt: Date.now(),
   };
@@ -271,7 +275,14 @@ export function startSecondarySession({
     }
   }, 2500);
 
+  const stopWatchingRelay = watchRelay(() => peer, (relayed) => {
+    sessionObj.relayed = relayed;
+    onRelayed(relayed);
+  });
+
   const sendControl = (payload: any) => {
+    // 화면 배치가 바뀔 때도 화질 요청이 오므로, 중계 중에는 여기서 한 번에 막는다.
+    if (payload.type === "change-quality" && sessionObj.relayed) payload = { ...payload, quality: 65, fps: 30 };
     if (controlChannel && controlChannel.readyState === "open") {
       try {
         controlChannel.send(JSON.stringify(payload));
@@ -291,6 +302,7 @@ export function startSecondarySession({
   const close = () => {
     reconnector.stop();
     clearInterval(pingInterval);
+    stopWatchingRelay();
     if (peer) {
       peer.close();
       peer = null;

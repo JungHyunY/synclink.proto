@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { RemoteSession } from "../types/session";
 import { ViewOnlyNotice } from "./ViewOnlyNotice";
+import { RELAY_QUALITY_NOTE } from "../services/linkPath";
 
 export type ViewportFitMode = "contain" | "fill" | "cover";
 
@@ -60,7 +61,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
 
   // 2중 분할 화면 상태에 따라 호스트 스트림 해상도 및 화질 자동 적응
   useEffect(() => {
-    if (isSplitView) {
+    if (isSplitView || session.relayed) {
       // 2분할 시 화면 폭이 절반으로 축소되므로 대역폭 절약과 듀얼 스트림 지연 방지를 위해 720p/30fps(quality 65)로 자동 스케일 다운
       setSessionQuality(65);
       sendControlEvent({ type: "change-quality", quality: 65, fps: 30 });
@@ -69,7 +70,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
       setSessionQuality(95);
       sendControlEvent({ type: "change-quality", quality: 95, fps: 60 });
     }
-  }, [isSplitView]);
+  }, [isSplitView, session.relayed]);
 
   // 미디어 스트림 자동 연결
   useEffect(() => {
@@ -309,6 +310,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
             <button
               type="button"
               className="pane-header-btn"
+              disabled={session.relayed}
               onClick={() => {
                 const isUltra = sessionQuality === 95;
                 const nextQ = isUltra ? 65 : 95;
@@ -317,7 +319,9 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
                 sendControlEvent({ type: "change-quality", quality: nextQ, fps: nextFps });
               }}
               title={
-                sessionQuality === 95
+                session.relayed
+                  ? RELAY_QUALITY_NOTE
+                  : sessionQuality === 95
                   ? "현재: 1080p Ultra 60fps (클릭하여 720p 분할최적화로 전환)"
                   : "현재: 720p 분할최적화 30fps (클릭하여 1080p Ultra로 전환)"
               }
@@ -416,7 +420,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
                   style={{ color: session.ping < 50 ? "#34d399" : "#f59e0b" }}
                 >
                   <Activity size={14} />
-                  <span>{session.ping} ms</span>
+                  <span>{session.ping} ms{session.relayed && " · 중계"}</span>
                   <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginLeft: "4px" }}>
                     • {session.fps || 30} FPS
                   </span>
@@ -426,11 +430,12 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
               {/* 화질 프리셋 */}
               <button
                 className={`toolbar-btn ${sessionQuality === 95 ? "active" : ""}`}
+                disabled={session.relayed}
                 onClick={() => {
                   setSessionQuality(95);
                   sendControlEvent({ type: "change-quality", quality: 95, fps: 60 });
                 }}
-                title="초고화질 (60 FPS)"
+                title={session.relayed ? RELAY_QUALITY_NOTE : "초고화질 (60 FPS)"}
               >
                 <Zap size={13} />
                 <span>Ultra 60fps</span>

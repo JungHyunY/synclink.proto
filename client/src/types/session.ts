@@ -18,6 +18,8 @@ export interface RemoteSession {
   monitor: number;
   isBlackScreen: boolean;
   viewOnly: boolean;
+  /** 직접 연결이 막혀 서버 중계를 거치고 있는가. */
+  relayed: boolean;
   guestCursor: { x: number; y: number; visible: boolean; clicking: boolean };
   createdAt: number;
 }
