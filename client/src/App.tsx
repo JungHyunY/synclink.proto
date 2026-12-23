@@ -2638,17 +2638,8 @@ function App() {
     });
   };
 
-  // Remote Key Event Dispatcher (Routes to currently focused session in split view or active tab)
-  const sendRemoteKeyEvent = (type: "keydown" | "keyup", key: string, code?: string) => {
-    if (isHostRef.current) return;
-    const keyToSend = key === " " ? "space" : key;
-    const payload = {
-      type,
-      key: keyToSend,
-      code: code || undefined,
-      clientOS: /macintosh|mac os x/i.test(navigator.userAgent) ? "macos" : "windows",
-    };
-
+  /** 지금 보고 있는 세션(2분할이면 선택한 쪽)으로 보낸다. */
+  const sendToSessionInView = (payload: any) => {
     const targetSessionId = layoutMode === "split"
       ? (focusedPane === "left" ? splitLeftTabId : splitRightTabId)
       : activeSessionTabId;
@@ -2665,24 +2656,25 @@ function App() {
     }
   };
 
+  // Remote Key Event Dispatcher (Routes to currently focused session in split view or active tab)
+  const sendRemoteKeyEvent = (type: "keydown" | "keyup", key: string, code?: string) => {
+    if (isHostRef.current) return;
+    const keyToSend = key === " " ? "space" : key;
+    const payload = {
+      type,
+      key: keyToSend,
+      code: code || undefined,
+      clientOS: /macintosh|mac os x/i.test(navigator.userAgent) ? "macos" : "windows",
+    };
+
+    sendToSessionInView(payload);
+  };
+
   // Remote Preset Shortcut Dispatcher (e.g., Ctrl+Alt+Del, Win, Alt+Tab, Cmd+C, Cmd+V)
   const sendRemoteShortcut = (keys: string[]) => {
     if (isHostRef.current) return;
     const payload = { type: "shortcut", keys };
-    const targetSessionId = layoutMode === "split"
-      ? (focusedPane === "left" ? splitLeftTabId : splitRightTabId)
-      : activeSessionTabId;
-
-    if (targetSessionId === "session_primary" && isConnected) {
-      sendControlEvent(payload);
-    } else {
-      const secCtrl = secondaryControllersRef.current.get(targetSessionId);
-      if (secCtrl) {
-        secCtrl.sendControl(payload);
-      } else if (isConnected) {
-        sendControlEvent(payload);
-      }
-    }
+    sendToSessionInView(payload);
   };
 
   // Global Key Listener for Remote Control Session (Prevents focus drop & browser shortcut interception)
