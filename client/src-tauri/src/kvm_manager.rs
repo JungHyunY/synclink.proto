@@ -5,6 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
+#[cfg(target_os = "windows")]
 #[repr(C)]
 struct WinPoint {
     x: i32,

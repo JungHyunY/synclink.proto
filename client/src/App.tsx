@@ -329,6 +329,9 @@ function App() {
   const [isBlackScreen, setIsBlackScreen] = useState(false);
   const [isPrivacyCover, setIsPrivacyCover] = useState(false);
   const [showShortcutsMenu, setShowShortcutsMenu] = useState(false);
+  const [sendWindowsShortcuts, setSendWindowsShortcuts] = useState(
+    () => localStorage.getItem("synclink_send_windows_shortcuts") !== "false",
+  );
   const [isAutoStartEnabled, setIsAutoStartEnabled] = useState(false);
   const [remoteHostOS, setRemoteHostOS] = useState<string>("");
   const [isManualMacMode, setIsManualMacMode] = useState<boolean>(() => {
@@ -2677,6 +2680,62 @@ function App() {
     sendToSessionInView(payload);
   };
 
+  const sessionInView = layoutMode === "split"
+    ? (focusedPane === "left" ? splitLeftTabId : splitRightTabId)
+    : activeSessionTabId;
+  const controlsSessionInView = sessionInView === "session_primary"
+    ? isConnected && !isHostMode && !isViewOnly && flowMode !== "flow"
+    : secondarySessions.some((session) => session.id === sessionInView && !session.viewOnly);
+
+  const pressRemoteKey = (type: "keydown" | "keyup", key: string, code: string) => {
+    if (type === "keydown") activeKeysRef.current.add(code || key);
+    else activeKeysRef.current.delete(code || key);
+    sendRemoteKeyEvent(type, key, code);
+  };
+  const pressRemoteKeyRef = useRef(pressRemoteKey);
+  pressRemoteKeyRef.current = pressRemoteKey;
+
+  // Windows가 먼저 가져가는 단축키(Windows 키, Alt+Tab 등)는 앱이 가로채서 보내 준다.
+  useEffect(() => {
+    const listening = listen<any>("session-key", ({ payload }) => {
+      if (document.hasFocus()) pressRemoteKeyRef.current(payload.state === "down" ? "keydown" : "keyup", payload.key, payload.code);
+    });
+    return () => {
+      listening.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!controlsSessionInView || !sendWindowsShortcuts) return;
+    let captured = false;
+    const update = () => {
+      const typing = document.activeElement?.matches("input, textarea, [contenteditable=true]");
+      const wanted = document.hasFocus() && !typing;
+      if (wanted !== captured) invoke("capture_session_keys", { enabled: (captured = wanted) }).catch(() => {});
+    };
+    const release = () => {
+      clearTimeout(soon);
+      if (captured) invoke("capture_session_keys", { enabled: (captured = false) }).catch(() => {});
+    };
+    let soon = 0;
+    const updateSoon = () => {
+      clearTimeout(soon);
+      soon = window.setTimeout(update); // focusout이 끝나야 다음 초점을 알 수 있다
+    };
+    update();
+    window.addEventListener("focus", updateSoon);
+    window.addEventListener("blur", release);
+    window.addEventListener("focusin", updateSoon);
+    window.addEventListener("focusout", updateSoon);
+    return () => {
+      release();
+      window.removeEventListener("focus", updateSoon);
+      window.removeEventListener("blur", release);
+      window.removeEventListener("focusin", updateSoon);
+      window.removeEventListener("focusout", updateSoon);
+    };
+  }, [controlsSessionInView, sendWindowsShortcuts]);
+
   // Global Key Listener for Remote Control Session (Prevents focus drop & browser shortcut interception)
   useEffect(() => {
     const hasAnyActiveSession = isConnected || secondarySessions.length > 0;
@@ -2700,7 +2759,7 @@ function App() {
           .then((currentText) => {
             if (currentText) {
               lastClipboardTextRef.current = currentText;
-              sendControlEvent({ type: "clipboard-sync", text: currentText });
+              sendToSessionInView({ type: "clipboard-sync", text: currentText });
               socketRef.current?.emit("clipboard-sync", {
                 targetRoom: sessionRoomId || myDeviceId,
                 text: currentText,
@@ -2713,24 +2772,12 @@ function App() {
       let keyToSend = e.key;
       let codeToSend = e.code;
 
-      // 🍎 Mac 호스트 대상 키 변환 (Windows Ctrl -> Mac Command ⌘)
-      if (isMacSession && !/macintosh|mac os x/i.test(navigator.userAgent)) {
-        if (e.key === "Control" || e.code === "ControlLeft" || e.code === "ControlRight") {
-          keyToSend = "Command";
-          codeToSend = "MetaLeft";
-        } else if (e.key === "Meta" || e.code === "MetaLeft" || e.code === "MetaRight") {
-          keyToSend = "Control";
-          codeToSend = "ControlLeft";
-        }
-      }
-
       if (isHangulKey) {
         keyToSend = "HangulMode";
         codeToSend = "Lang2";
       }
 
-      activeKeysRef.current.add(codeToSend || keyToSend);
-      sendRemoteKeyEvent("keydown", keyToSend, codeToSend);
+      pressRemoteKey("keydown", keyToSend, codeToSend);
     };
 
     const onGlobalKeyUp = (e: KeyboardEvent) => {
@@ -2747,24 +2794,12 @@ function App() {
       let keyToSend = e.key;
       let codeToSend = e.code;
 
-      // 🍎 Mac 호스트 대상 키 변환 (Windows Ctrl -> Mac Command ⌘)
-      if (isMacSession && !/macintosh|mac os x/i.test(navigator.userAgent)) {
-        if (e.key === "Control" || e.code === "ControlLeft" || e.code === "ControlRight") {
-          keyToSend = "Command";
-          codeToSend = "MetaLeft";
-        } else if (e.key === "Meta" || e.code === "MetaLeft" || e.code === "MetaRight") {
-          keyToSend = "Control";
-          codeToSend = "ControlLeft";
-        }
-      }
-
       if (isHangulKey) {
         keyToSend = "HangulMode";
         codeToSend = "Lang2";
       }
 
-      activeKeysRef.current.delete(codeToSend || keyToSend);
-      sendRemoteKeyEvent("keyup", keyToSend, codeToSend);
+      pressRemoteKey("keyup", keyToSend, codeToSend);
     };
 
     const onWindowBlur = () => {
@@ -2786,7 +2821,7 @@ function App() {
       window.removeEventListener("keyup", onGlobalKeyUp, { capture: true });
       window.removeEventListener("blur", onWindowBlur);
     };
-  }, [isConnected, isHostMode, sessionRoomId, sessionMonitor, isMacSession]);
+  }, [isConnected, isHostMode, sessionRoomId, sessionInView, secondarySessions.length]);
 
   // Change Remote Quality Preset
   const applyQualityPreset = (quality: number, fps: number) => {
@@ -4522,8 +4557,8 @@ function App() {
                     onClick={() => setIsManualMacMode(!isMacSession)}
                     title={
                       isMacSession
-                        ? "Mac 단축키 모드 켜짐 (Windows Ctrl 키를 Mac Cmd ⌘ 키로 자동 매핑). 클릭하여 Win 모드로 전환"
-                        : "Windows 단축키 모드. 클릭하여 Mac 단축키 모드(Ctrl ➔ Cmd ⌘)로 전환"
+                        ? "단축키 메뉴가 Mac용(Cmd ⌘)입니다. 클릭하면 Windows용으로 바뀝니다. 키보드의 Ctrl은 Mac에서 항상 Cmd ⌘로 바뀝니다"
+                        : "단축키 메뉴가 Windows용입니다. 클릭하면 Mac용(Cmd ⌘)으로 바뀝니다"
                     }
                   >
                     <Command size={14} />
@@ -4564,6 +4599,22 @@ function App() {
                           boxShadow: "0 10px 25px rgba(0,0,0,0.6)",
                         }}
                       >
+                        {/windows/i.test(navigator.userAgent) && (
+                          <button
+                            className="shortcut-item-btn"
+                            role="switch"
+                            aria-checked={sendWindowsShortcuts}
+                            title="켜면 이 창을 쓰는 동안 Windows 키와 Alt+Tab이 이 PC 대신 상대에게 갑니다"
+                            onClick={() => {
+                              localStorage.setItem("synclink_send_windows_shortcuts", String(!sendWindowsShortcuts));
+                              setSendWindowsShortcuts(!sendWindowsShortcuts);
+                            }}
+                          >
+                            <span className="shortcut-key">Win · Alt+Tab 보내기</span>
+                            <span className="shortcut-desc">{sendWindowsShortcuts ? "켜짐" : "꺼짐"}</span>
+                          </button>
+                        )}
+
                         {/* 복사 (Ctrl+C / Cmd+C) */}
                         <button
                           className="shortcut-item-btn"
@@ -4904,7 +4955,7 @@ function App() {
                 <p className="flow-tip-text">
                   💡 마우스를 화면 <strong>{flowDirection === "right" ? "오른쪽" : flowDirection === "left" ? "왼쪽" : flowDirection === "top" ? "위쪽" : "아래쪽"}</strong> 끝으로 밀면 상대 PC로 마우스와 키보드가 넘어갑니다.
                   <br />
-                  들어온 쪽 화면 끝으로 되돌아가거나 <strong>Ctrl + Alt + Esc</strong>를 누르면 즉시 내 PC로 제어권이 복귀됩니다.
+                  상대 화면에서 들어온 쪽 끝으로 되돌아가거나 <strong>Ctrl + Alt + Esc</strong>를 누르면 즉시 내 PC로 제어권이 복귀됩니다.
                 </p>
               </div>
             </div>
