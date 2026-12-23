@@ -2177,6 +2177,17 @@ function App() {
     })),
   ];
 
+  // 자기 화면을 자기가 제어하면 입력이 되돌아와 세션을 끝낼 수도 없게 된다.
+  const refuseThisDevice = (id: string) => {
+    if (id !== myDeviceId) return false;
+    showDialog({
+      type: "warning",
+      title: "이 기기의 ID입니다",
+      message: "자기 자신에게는 접속할 수 없습니다. 접속할 다른 기기의 ID를 입력해 주세요.",
+    });
+    return true;
+  };
+
   // Connect as Guest (Smart Multi-Session Dispatcher)
   const connectToDevice = (target: string, pin: string) => {
     const cleanId = target.replace(/\s+/g, "");
@@ -2188,6 +2199,7 @@ function App() {
       });
       return;
     }
+    if (refuseThisDevice(cleanId)) return;
 
     // 이미 접속된 동일 기기가 있는지 확인
     const alreadyConnected = allActiveSessions.find((s) => s.roomId === cleanId);
@@ -2297,8 +2309,9 @@ function App() {
     mode: "screen" | "flow",
     sourceTabId: string
   ) => {
-    flowModeRef.current = mode;
     const cleanId = targetId.replace(/\s+/g, "");
+    if (refuseThisDevice(cleanId)) return;
+    flowModeRef.current = mode;
 
     // 이미 접속된 동일 기기가 있는지 확인
     const alreadyConnected = allActiveSessions.find((s) => s.roomId === cleanId);
