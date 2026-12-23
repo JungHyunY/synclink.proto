@@ -10,7 +10,6 @@ const MAX_VIDEO_BITRATE = 12_000_000;
 export type SessionMode = "screen" | "flow";
 
 export interface HostSessionHandlers {
-  iceServers: RTCIceServer[];
   signal(event: "offer" | "ice-candidate", payload: Record<string, unknown>): void;
   screen(): MediaStream | null;
   /** 제어하는 게스트가 보낸 내용만 온다. */
@@ -44,9 +43,9 @@ export class HostSession {
 
   constructor(private handlers: () => HostSessionHandlers) {}
 
-  async join(id: string, mode: SessionMode) {
+  async join(id: string, mode: SessionMode, iceServers: RTCIceServer[]) {
     this.disconnect(id);
-    const peer = new RTCPeerConnection({ iceServers: this.handlers().iceServers });
+    const peer = new RTCPeerConnection({ iceServers });
     const guest: ConnectedGuest = { id, mode, peer, control: null, flow: null, candidates: [] };
     this.guests.set(id, guest);
     this.newest = id;

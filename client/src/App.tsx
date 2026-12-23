@@ -62,7 +62,7 @@ import { ViewOnlyNotice } from "./components/ViewOnlyNotice";
 import { TabItem, LayoutMode, ActivePane, RemoteSession, PendingNewSession } from "./types/session";
 import { startSecondarySession } from "./services/secondarySession";
 import { Guest, HostSession, HostSessionHandlers } from "./services/hostSession";
-import { STUN_SERVERS } from "./services/iceServers";
+import { iceServersOf } from "./services/iceServers";
 import { sendCandidate } from "./services/otherNetworks";
 import { DEFAULT_PIN, generatePin } from "./services/pin";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./services/reconnector";
@@ -1293,7 +1293,6 @@ function App() {
   };
 
   hostHandlersRef.current = {
-    iceServers: STUN_SERVERS,
     signal: (event, payload) => socketRef.current?.emit(event, { ...payload, caller: socketRef.current.id }),
     screen: () => (captureStreamRef.current ??= captureCanvasRef.current?.captureStream() ?? null),
     onControl: (payload) => handleControlMessage(payload),
@@ -1555,9 +1554,11 @@ function App() {
     }
   };
 
+  const iceServersRef = useRef<RTCIceServer[]>([]);
+
   // WebRTC Peer Connection Factory (게스트 쪽. 호스트 쪽은 services/hostSession.ts)
   const createPeerConnection = (targetId: string) => {
-    const peer = new RTCPeerConnection({ iceServers: STUN_SERVERS });
+    const peer = new RTCPeerConnection({ iceServers: iceServersRef.current });
 
     // Setup DataChannels (Flow mode & Remote Control mode)
     const flowChannel = peer.createDataChannel("synclink-flow", { ordered: false, maxRetransmits: 0 });
@@ -1800,8 +1801,9 @@ function App() {
     });
 
     // 🔑 Guest Auth Response
-    socket.on("auth-response", async (res: { success: boolean; error?: string; roomId?: string; deviceName?: string; hostSocketId?: string; platform?: string }) => {
+    socket.on("auth-response", async (res: { success: boolean; error?: string; roomId?: string; deviceName?: string; hostSocketId?: string; platform?: string; iceServers?: RTCIceServer[] }) => {
       setIsConnecting(false);
+      if (res.success) iceServersRef.current = iceServersOf(res);
       if (reconnectorRef.current.active) {
         // 화면과 탭은 그대로 두고 연결만 되살린다. 오프라인은 서버가 아직 호스트를 다시 등록하지 못한 것일 수 있다.
         if (!res.success) {
@@ -1877,7 +1879,7 @@ function App() {
       // Automatically wake display and dismiss lock screensaver for incoming guest
       invoke("wake_remote_display").catch(() => {});
 
-      hostSessionRef.current.join(guestId, requestedMode).catch((err) => console.error("Offer error:", err));
+      hostSessionRef.current.join(guestId, requestedMode, iceServersOf(payload)).catch((err) => console.error("Offer error:", err));
 
       // Start screen capture on demand only if NOT in Flow mode!
       if (requestedMode !== "flow" && !isScreenCapturingRef.current) {

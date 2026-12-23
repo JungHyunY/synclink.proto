@@ -1,5 +1,5 @@
 import { io, Socket } from "socket.io-client";
-import { STUN_SERVERS } from "./iceServers";
+import { iceServersOf } from "./iceServers";
 import { sendCandidate } from "./otherNetworks";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./reconnector";
 import { RemoteSession } from "../types/session";
@@ -62,6 +62,7 @@ export function startSecondarySession({
   };
 
   const candidateQueue: RTCIceCandidateInit[] = [];
+  let iceServers: RTCIceServer[] = [];
 
   const processCandidateQueue = async (pc: RTCPeerConnection) => {
     while (candidateQueue.length > 0) {
@@ -115,7 +116,7 @@ export function startSecondarySession({
 
   const createPeer = (hostTargetId: string) => {
     peer?.close();
-    const pc = new RTCPeerConnection({ iceServers: STUN_SERVERS });
+    const pc = new RTCPeerConnection({ iceServers });
     peer = pc;
     sessionObj.peer = pc;
 
@@ -193,6 +194,7 @@ export function startSecondarySession({
 
   socket.on("auth-response", (res: any) => {
     if (res.success && res.roomId) {
+      iceServers = iceServersOf(res);
       sessionObj.deviceName = res.deviceName || `PC ${res.roomId}`;
       setStatus("Authenticating WebRTC...");
     } else {
