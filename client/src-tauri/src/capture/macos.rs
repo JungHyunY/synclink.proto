@@ -24,6 +24,11 @@ extern "C" {
     fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    static kCGDisplayStreamYCbCrMatrix_ITU_R_709_2: &'static CFString;
+}
+
 pub fn run(display: &DisplayInfo, settings: impl Fn() -> Settings, running: impl Fn() -> bool) -> Result<(), String> {
     // 예전 macOS에는 이 프레임워크가 없다(build.rs에서 없어도 앱이 켜지도록 연결한다).
     if unsafe { dlopen(FRAMEWORK.as_ptr(), 1) }.is_null() {
@@ -94,7 +99,8 @@ unsafe fn configuration(display: &DisplayInfo, settings: Settings) -> Retained<S
     configuration.setWidth(width);
     configuration.setHeight(height);
     configuration.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
-    configuration.setColorMatrix(&CFString::from_static_str("ITU_R_709_2"));
+    // 설정 객체는 이 문자열을 보관하지 않는다. 직접 만든 문자열은 먼저 해제되어 앱이 죽으므로 OS의 상수를 넘긴다.
+    configuration.setColorMatrix(kCGDisplayStreamYCbCrMatrix_ITU_R_709_2);
     configuration.setMinimumFrameInterval(CMTime::new(1, settings.fps as i32));
     configuration.setShowsCursor(false);
     configuration
