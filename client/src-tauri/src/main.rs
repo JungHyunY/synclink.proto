@@ -1044,8 +1044,8 @@ fn open_external_url(url: String) -> Result<(), String> {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
 mod capture;
+#[cfg(any(target_os = "macos", test))]
 mod click_count;
 mod kvm_manager;
 #[cfg(target_os = "macos")]
