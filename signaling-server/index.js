@@ -3,6 +3,7 @@ const https = require("https");
 const fs = require("fs");
 const { Server } = require("socket.io");
 const { exec } = require("child_process");
+const { createHmac } = require("crypto");
 const os = require("os");
 
 const PORT = process.env.PORT || 5963;
@@ -44,44 +45,30 @@ setInterval(() => {
   }
 }, 60 * 1000).unref();
 
-// ─── 2. STUN / TURN ICE 서버 기본 목록 및 커스텀 환경변수 제공 ───
-// STUN 홀펀칭 실패(대칭형 NAT, 모바일 핫스팟, 공용망) 시에도 WebRTC P2P 미디어가 안전하게 릴레이되도록 공용 안정화 STUN/TURN 기본 풀 구성
-const DEFAULT_ICE_SERVERS = [
+// ─── 2. STUN / TURN ICE 서버 목록 ───
+const STUN_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
-  { urls: "stun:stun2.l.google.com:19302" },
   { urls: "stun:stun.cloudflare.com:3478" },
-  // OpenRelay Project Free TURN Relay (대칭형 NAT / 교차 플랫폼 P2P 폴백용)
-  {
-    urls: [
-      "turn:openrelay.metered.ca:80",
-      "turn:openrelay.metered.ca:443",
-      "turn:openrelay.metered.ca:443?transport=tcp"
-    ],
-    username: "openrelayproject",
-    credential: "openrelayproject"
-  }
 ];
+const RELAY_LOGIN_HOURS = 12;
 
-function getIceServers() {
-  // 사용자가 TURN 환경변수를 지정한 경우 커스텀 우선 통합
-  // 예: TURN_URL="turn:turn.example.com:3478", TURN_USER="user", TURN_PASS="pass"
-  if (process.env.TURN_URL) {
-    const turnEntry = {
-      urls: process.env.TURN_URL.includes(",") 
-        ? process.env.TURN_URL.split(",").map(u => u.trim()) 
-        : process.env.TURN_URL.trim(),
-    };
-    if (process.env.TURN_USER) turnEntry.username = process.env.TURN_USER;
-    if (process.env.TURN_PASS) turnEntry.credential = process.env.TURN_PASS;
-    return [
-      { urls: "stun:stun.l.google.com:19302" },
-      { urls: "stun:stun.cloudflare.com:3478" },
-      turnEntry,
-      ...DEFAULT_ICE_SERVERS.filter(s => s.username === "openrelayproject")
-    ];
-  }
-  return DEFAULT_ICE_SERVERS;
+/**
+ * 한 사람이 이번 세션에 쓸 ICE 서버. 직접 연결이 막힌 네트워크에서는 중계 서버(coturn)를 거친다.
+ * TURN_HOST와 TURN_SECRET은 install-relay.sh가 알려 준다. 비밀 값은 보내지 않고, 곧 만료되는 접속 정보만 만들어 준다.
+ */
+function iceServersFor(socketId) {
+  const { TURN_HOST, TURN_SECRET } = process.env;
+  if (!TURN_HOST || !TURN_SECRET) return STUN_SERVERS;
+  const username = `${Math.floor(Date.now() / 1000) + RELAY_LOGIN_HOURS * 3600}:${socketId}`;
+  return [
+    ...STUN_SERVERS,
+    {
+      urls: [`turn:${TURN_HOST}:3478?transport=udp`, `turn:${TURN_HOST}:3478?transport=tcp`],
+      username,
+      credential: createHmac("sha1", TURN_SECRET).update(username).digest("base64"),
+    },
+  ];
 }
 
 // ─── OS 방화벽 인바운드 포트 자동 개방 (Linux UFW / firewalld / Windows netsh) ───
@@ -134,10 +121,10 @@ const requestHandler = (req, res) => {
     return;
   }
 
-  // 2) ICE / STUN / TURN 목록 엔드포인트 (/ice-servers)
+  // 2) STUN 목록 엔드포인트 (/ice-servers). 중계 서버 접속 정보는 PIN을 통과한 세션에만 준다.
   if (req.url === "/ice-servers") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify({ iceServers: getIceServers() }));
+    res.end(JSON.stringify({ iceServers: STUN_SERVERS }));
     return;
   }
 
@@ -205,7 +192,7 @@ function start() {
       console.log(`  🌐 [Network IP]  ${protocol}://0.0.0.0:${PORT}`);
     }
     console.log(`  🛡️ [Security]    PIN ${MAX_FAILED_ATTEMPTS}회 오류 시 ${LOCKOUT_MS / 1000}초부터 최대 ${MAX_LOCKOUT_MS / 60000}분까지 자동 차단`);
-    console.log(`  🌐 [ICE / TURN]  ${protocol}://localhost:${PORT}/ice-servers`);
+    console.log(`  🌐 [중계 서버]   ${process.env.TURN_HOST && process.env.TURN_SECRET ? process.env.TURN_HOST : "없음 (직접 연결만 가능, install-relay.sh 참고)"}`);
     console.log("=======================================================");
     console.log("  💡 원격 접속할 기기의 [설정] 탭에 위 주소를 입력하세요.");
     console.log("=======================================================\n");
@@ -338,13 +325,14 @@ io.on("connection", (socket) => {
       roomId,
       deviceName: room.deviceName,
       hostSocketId: room.hostSocketId,
-      iceServers: getIceServers(), // P2P 수립 시 최적 ICE 목록 동봉
+      iceServers: iceServersFor(socket.id),
     });
 
     // Host에게 새 게스트가 연결되었음을 알림
     io.to(room.hostSocketId).emit("user-connected", {
       guestId: socket.id,
       mode: mode || "screen",
+      iceServers: iceServersFor(room.hostSocketId),
     });
   });
 
