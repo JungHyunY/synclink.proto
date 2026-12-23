@@ -1,6 +1,7 @@
 import { io, Socket } from "socket.io-client";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./reconnector";
 import { RemoteSession } from "../types/session";
+import { preferH264 } from "./sdp";
 
 const ICE_SERVERS = {
   iceServers: [
@@ -9,38 +10,6 @@ const ICE_SERVERS = {
     { urls: "stun:stun.cloudflare.com:3478" },
   ],
 };
-
-function preferH264(sdp: string): string {
-  if (!sdp) return sdp;
-  const lines = sdp.split(/\r\n|\n/);
-  const mVideoIndex = lines.findIndex((l) => l.startsWith("m=video "));
-  if (mVideoIndex === -1) return sdp;
-
-  const mLine = lines[mVideoIndex];
-  const parts = mLine.split(" ");
-  if (parts.length <= 3) return sdp;
-
-  const header = parts.slice(0, 3);
-  const payloadTypes = parts.slice(3);
-
-  const h264Payloads: string[] = [];
-  const otherPayloads: string[] = [];
-
-  for (const pt of payloadTypes) {
-    const isH264 = lines.some(
-      (l) => l.startsWith(`a=rtpmap:${pt} H264/`) || l.startsWith(`a=rtpmap:${pt} h264/`)
-    );
-    if (isH264) {
-      h264Payloads.push(pt);
-    } else {
-      otherPayloads.push(pt);
-    }
-  }
-
-  if (h264Payloads.length === 0) return sdp;
-  lines[mVideoIndex] = `${header.join(" ")} ${[...h264Payloads, ...otherPayloads].join(" ")}`;
-  return lines.join("\r\n");
-}
 
 export function startSecondarySession({
   sessionId: customSessionId,
