@@ -67,7 +67,6 @@ import { RECONNECT_DELAYS_MS, Reconnector } from "./services/reconnector";
 import { drawScreenFrames } from "./services/screenFrames";
 import { preferH264 } from "./services/sdp";
 
-const DEFAULT_SERVER_URL = "";
 const ICE_SERVERS = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
@@ -248,7 +247,7 @@ function App() {
   }, [dialogConfig]);
 
   // Server & Connectivity
-  const [serverUrl, setServerUrl] = useState(() => localStorage.getItem("synclink_server_url") || DEFAULT_SERVER_URL);
+  const [serverUrl, setServerUrl] = useState(() => localStorage.getItem("synclink_server_url") || "");
   const [showServerUrl, setShowServerUrl] = useState(false);
   const [isServerConnected, setIsServerConnected] = useState(false);
   const [ping, setPing] = useState<number | null>(null);
@@ -3853,16 +3852,6 @@ function App() {
                         </button>
                         <button
                           className="btn-main btn-secondary-dark"
-                          style={{ padding: "6px 12px", fontSize: "0.8rem" }}
-                          onClick={() => {
-                            setServerUrl("http://localhost:5963");
-                            localStorage.setItem("synclink_server_url", "http://localhost:5963");
-                          }}
-                        >
-                          로컬호스트 (5963)
-                        </button>
-                        <button
-                          className="btn-main btn-secondary-dark"
                           style={{ padding: "6px 12px", fontSize: "0.8rem", color: "#fca5a5" }}
                           onClick={() => {
                             setServerUrl("");
@@ -5707,19 +5696,6 @@ function App() {
                       서버 연결 테스트
                     </>
                   )}
-                </button>
-                <button
-                  type="button"
-                  className="btn-main btn-secondary-dark"
-                  style={{ flex: 1, padding: "8px 10px", fontSize: "0.8rem" }}
-                  onClick={() => {
-                    const input = document.getElementById("initialServerInput") as HTMLInputElement;
-                    if (input) input.value = "http://localhost:5963";
-                    setServerUrl("http://localhost:5963");
-                    localStorage.setItem("synclink_server_url", "http://localhost:5963");
-                  }}
-                >
-                  로컬호스트 (5963)
                 </button>
               </div>
 
