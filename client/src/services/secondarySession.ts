@@ -3,6 +3,7 @@ import { iceServersOf } from "./iceServers";
 import { watchRelay } from "./linkPath";
 import { sendCandidate } from "./otherNetworks";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./reconnector";
+import { CoverProblem, ScreenCover } from "./screenCover";
 import { RemoteSession } from "../types/session";
 import { preferH264 } from "./sdp";
 
@@ -18,6 +19,8 @@ export function startSecondarySession({
   onPing,
   onViewOnly,
   onRelayed,
+  onScreenCovered,
+  onCoverProblem,
 }: {
   sessionId?: string;
   serverUrl: string;
@@ -30,10 +33,13 @@ export function startSecondarySession({
   onPing: (ms: number) => void;
   onViewOnly: (viewOnly: boolean) => void;
   onRelayed: (relayed: boolean) => void;
+  onScreenCovered: (covered: boolean) => void;
+  onCoverProblem: (problem: CoverProblem) => void;
 }): {
   sessionId: string;
   getSession: () => RemoteSession;
   sendControl: (payload: any) => void;
+  toggleScreenCover: () => void;
   close: () => void;
 } {
   const sessionId = customSessionId || `session_${targetRoomId.replace(/\s+/g, "")}_${Date.now()}`;
@@ -90,10 +96,20 @@ export function startSecondarySession({
     socket?.emit("auth-connect", { roomId: sessionObj.roomId, password: targetPin, mode });
   };
 
+  const screenCover = new ScreenCover({
+    send: (enabled) => sendControl({ type: "toggle-blackscreen", enabled }),
+    onCovered: (covered) => {
+      sessionObj.isBlackScreen = covered;
+      onScreenCovered(covered);
+    },
+    onProblem: onCoverProblem,
+  });
+
   let rejoinAsViewer = false;
   const reconnector = new Reconnector({
     onWaiting: (attempt) => {
       rejoinAsViewer = sessionObj.viewOnly;
+      screenCover.linkLost(sessionObj.viewOnly);
       setStatus(`재연결 중 (${attempt}/${RECONNECT_DELAYS_MS.length})`);
     },
     connect: () => {
@@ -108,6 +124,7 @@ export function startSecondarySession({
   const onHostMessage = (message: MessageEvent) => {
     const payload = JSON.parse(message.data);
     if (payload.type === "session-replaced") close(); // 한 번에 한 명만 받는 예전 버전의 호스트가 보낸다
+    if (payload.type === "screen-cover") screenCover.received(payload);
     if (payload.type !== "control-state") return;
     if (payload.controlling && rejoinAsViewer) {
       rejoinAsViewer = false;
@@ -301,6 +318,7 @@ export function startSecondarySession({
 
   const close = () => {
     reconnector.stop();
+    screenCover.sessionEnded();
     clearInterval(pingInterval);
     stopWatchingRelay();
     if (peer) {
@@ -324,6 +342,7 @@ export function startSecondarySession({
     sessionId,
     getSession: () => sessionObj,
     sendControl,
+    toggleScreenCover: () => screenCover.toggle(),
     close,
   };
 }

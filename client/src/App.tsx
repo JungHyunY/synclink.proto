@@ -60,6 +60,7 @@ import { NewSessionTab } from "./components/NewSessionTab";
 import { GuideModal } from "./components/GuideModal";
 import { ViewOnlyNotice } from "./components/ViewOnlyNotice";
 import { TabItem, LayoutMode, ActivePane, RemoteSession, PendingNewSession } from "./types/session";
+import { COVER_PROBLEMS, CoverProblem, SCREEN_COVER_TITLE, ScreenCover } from "./services/screenCover";
 import { startSecondarySession } from "./services/secondarySession";
 import { Guest, HostSession, HostSessionHandlers } from "./services/hostSession";
 import { iceServersOf } from "./services/iceServers";
@@ -175,7 +176,7 @@ function App() {
   const [splitRightTabId, setSplitRightTabId] = useState<string>("");
   const [focusedPane, setFocusedPane] = useState<ActivePane>("left");
   const [secondarySessions, setSecondarySessions] = useState<RemoteSession[]>([]);
-  const secondaryControllersRef = useRef<Map<string, { sendControl: (p: any) => void; close: () => void }>>(new Map());
+  const secondaryControllersRef = useRef<Map<string, { sendControl: (p: any) => void; toggleScreenCover: () => void; close: () => void }>>(new Map());
   const [pendingTabs, setPendingTabs] = useState<PendingNewSession[]>([]);
   const connectingFromTabRef = useRef<string | null>(null);
   const [primaryFitMode, setPrimaryFitMode] = useState<"contain" | "fill" | "cover">("contain");
@@ -327,7 +328,6 @@ function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [permissionGranted, setPermissionGranted] = useState(true);
   const [isBlackScreen, setIsBlackScreen] = useState(false);
-  const [isPrivacyCover, setIsPrivacyCover] = useState(false);
   const [showShortcutsMenu, setShowShortcutsMenu] = useState(false);
   const [sendWindowsShortcuts, setSendWindowsShortcuts] = useState(
     () => localStorage.getItem("synclink_send_windows_shortcuts") !== "false",
@@ -350,11 +350,20 @@ function App() {
   const [reconnectNotice, setReconnectNotice] = useState<string | null>(null);
   /** 이번 세션에서 P2P가 한 번이라도 연결됐는가. 서버 인증만 된 상태와 구분한다. */
   const hasLinkedRef = useRef(false);
+  const sendControlEventRef = useRef<(payload: any) => void>(() => {});
+  const showCoverProblem = (problem: CoverProblem) => showDialog({ type: "warning", ...COVER_PROBLEMS[problem] });
+  const screenCoverRef = useRef<ScreenCover>(null!);
+  screenCoverRef.current ??= new ScreenCover({
+    send: (enabled) => sendControlEventRef.current({ type: "toggle-blackscreen", enabled }),
+    onCovered: setIsBlackScreen,
+    onProblem: showCoverProblem,
+  });
   const reconnectorRef = useRef<Reconnector>(null!);
   reconnectorRef.current ??= new Reconnector({
     onWaiting: (attempt, delayMs) => {
       setStatus("Reconnecting");
       rejoinAsViewerRef.current = isViewOnlyRef.current;
+      screenCoverRef.current.linkLost(isViewOnlyRef.current);
       const reason = hasLinkedRef.current ? "연결이 끊겨" : "두 기기를 직접 연결하지 못해";
       setReconnectNotice(`${reason} ${delayMs / 1000}초 후 다시 연결합니다 (${attempt}/${RECONNECT_DELAYS_MS.length})`);
     },
@@ -1261,12 +1270,28 @@ function App() {
     }
   };
 
+  /** 이 PC의 모니터를 가리거나 되돌리고, 실제로 어떻게 됐는지 게스트들에게 알린다. */
+  const applyScreenCover = async (enabled: boolean) => {
+    const covered = await invoke<boolean>("set_privacy_mode", { enabled }).catch(() => false);
+    hostSessionRef.current.tellCover({ covered, reason: enabled && !covered ? "failed" : undefined });
+  };
+
+  // 현장에서 가림을 풀었거나 더 가릴 수 없게 됐다
+  useEffect(() => {
+    if (!isMainWindow) return;
+    const listening = listen<"released" | "failed">("screen-cover-ended", ({ payload }) => {
+      hostSessionRef.current.tellCover({ covered: false, reason: payload });
+    });
+    return () => {
+      listening.then((unlisten) => unlisten());
+    };
+  }, []);
+
   // 마지막 게스트가 나가면 캡처를 멈추고 대기로 돌아간다.
   const handleLastGuestLeft = async () => {
     releaseHeldInputs();
     setIsConnected(false);
-    setIsPrivacyCover(false);
-    invoke("set_privacy_mode", { enabled: false }).catch(() => {});
+    applyScreenCover(false);
     invoke("restore_host_window").catch(() => {});
 
     // Stop screen capture to conserve CPU/GPU
@@ -1419,8 +1444,7 @@ function App() {
           const deltaY = Math.round(payload.deltaY || 0);
           await invoke("remote_mouse_wheel", { deltaY });
         } else if (payload.type === "toggle-blackscreen") {
-          setIsPrivacyCover(payload.enabled);
-          invoke("set_privacy_mode", { enabled: payload.enabled }).catch(() => {});
+          await applyScreenCover(payload.enabled);
         }
       } catch (err) {
         console.error("Control handler error:", err);
@@ -1462,6 +1486,10 @@ function App() {
       }
       if (payload.type === "control-state") {
         handleControlState(payload.controlling);
+        return;
+      }
+      if (payload.type === "screen-cover") {
+        if (!isHostRef.current) screenCoverRef.current.received(payload);
         return;
       }
       if (payload.type === "session-replaced") {
@@ -2180,6 +2208,10 @@ function App() {
       onViewOnly: (viewOnly) => {
         setSecondarySessions((prev) => prev.map((s) => (s.id === newSessionId ? { ...s, viewOnly } : s)));
       },
+      onScreenCovered: (isBlackScreen) => {
+        setSecondarySessions((prev) => prev.map((s) => (s.id === newSessionId ? { ...s, isBlackScreen } : s)));
+      },
+      onCoverProblem: showCoverProblem,
       onPing: (latency) => {
         setSecondarySessions((prev) =>
           prev.map((s) => (s.id === newSessionId || s.roomId === cleanTargetRoomId ? { ...s, ping: latency } : s))
@@ -2461,8 +2493,7 @@ function App() {
       remoteStreamRef.current = null;
       setRemoteMediaStream(null);
       setIsConnected(false);
-      setIsBlackScreen(false);
-      setIsPrivacyCover(false);
+      screenCoverRef.current.sessionEnded();
       setIsControllingFlowRemote(false);
       setIsViewOnly(false);
       isViewOnlyRef.current = false;
@@ -2476,7 +2507,7 @@ function App() {
         hostSessionRef.current.closeAll();
         setIsHostingActive(false);
         isHostRef.current = false;
-        invoke("set_privacy_mode", { enabled: false }).catch(() => {});
+        applyScreenCover(false);
         invoke("restore_host_window").catch(() => {});
       }
 
@@ -2531,6 +2562,8 @@ function App() {
       targetRoom: sessionRoomId,
     });
   };
+
+  sendControlEventRef.current = sendControlEvent;
 
   // Guest Input Handlers (Full Mouse Down, Up, Drag, Right-click & Long-press Support)
   const handleRemoteInput = (e: React.MouseEvent, type: string) => {
@@ -2874,15 +2907,6 @@ function App() {
     });
   };
 
-  // Toggle Host Privacy Black Screen (Curtain Mode)
-  const toggleBlackScreen = (enable: boolean) => {
-    setIsBlackScreen(enable);
-    sendControlEvent({
-      type: "toggle-blackscreen",
-      enabled: enable,
-    });
-  };
-
   // Fullscreen Toggle
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -2903,17 +2927,6 @@ function App() {
 
   return (
     <div className="container synclink-app-root">
-      {/* 프라이버시 블랙스크린 (호스트 커튼 모드) 오버레이 */}
-      {isPrivacyCover && isHostMode && (
-        <div className="privacy-cover-overlay">
-          <Shield size={64} color="#10b981" />
-          <h2 style={{ fontSize: "1.6rem", margin: 0, fontWeight: 700 }}>🔒 프라이버시 보호 모드 동작 중</h2>
-          <p style={{ color: "#94a3b8", margin: 0, fontSize: "1rem" }}>
-            원격 사용자가 접속하여 현장 모니터 화면을 안전하게 보호하고 있어요.
-          </p>
-        </div>
-      )}
-
       {/* macOS 권한 경고 배너 */}
       {!permissionGranted && (
         <div className="alert-banner">
@@ -4399,6 +4412,18 @@ function App() {
                   <Monitor size={13} />
                 </button>
 
+                {/* 화면 가림 */}
+                <button
+                  type="button"
+                  className={`pane-header-btn ${isBlackScreen ? "active" : ""}`}
+                  aria-pressed={isBlackScreen}
+                  disabled={isViewOnly}
+                  onClick={() => screenCoverRef.current.toggle()}
+                  title={SCREEN_COVER_TITLE}
+                >
+                  <EyeOff size={13} />
+                </button>
+
                 {/* 전체화면 */}
                 <button
                   type="button"
@@ -4517,11 +4542,13 @@ function App() {
                     <span className="toolbar-label">클립보드</span>
                   </button>
 
-                  {/* 프라이버시 블랙스크린 (커튼 모드) */}
+                  {/* 화면 가림 */}
                   <button
                     className={`toolbar-btn ${isBlackScreen ? "active" : ""}`}
-                    onClick={() => toggleBlackScreen(!isBlackScreen)}
-                    title="호스트 현장 모니터 화면 가리기 (프라이버시 모드)"
+                    aria-pressed={isBlackScreen}
+                    disabled={isViewOnly}
+                    onClick={() => screenCoverRef.current.toggle()}
+                    title={SCREEN_COVER_TITLE}
                   >
                     <EyeOff size={14} />
                     <span className="toolbar-label">화면 가림</span>
@@ -5108,6 +5135,7 @@ function App() {
               onFocus={() => paneLabel && setFocusedPane(paneLabel)}
               onClose={() => handleCloseSessionTab(tabId)}
               onToggleFullscreen={toggleFullscreen}
+              onToggleScreenCover={() => secondaryControllersRef.current.get(tabId)?.toggleScreenCover()}
               isSplitView={layoutMode === "split"}
               paneLabel={paneLabel}
               onSendKeyEvent={(_sess, type, key, code) => sendRemoteKeyEvent(type, key, code)}

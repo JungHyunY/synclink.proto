@@ -9,10 +9,12 @@ import {
   ChevronDown,
   ChevronUp,
   Sliders,
+  EyeOff,
 } from "lucide-react";
 import { RemoteSession } from "../types/session";
 import { ViewOnlyNotice } from "./ViewOnlyNotice";
 import { RELAY_QUALITY_NOTE } from "../services/linkPath";
+import { SCREEN_COVER_TITLE } from "../services/screenCover";
 
 export type ViewportFitMode = "contain" | "fill" | "cover";
 
@@ -22,6 +24,7 @@ interface RemoteViewportProps {
   onFocus?: () => void;
   onClose?: () => void;
   onToggleFullscreen?: () => void;
+  onToggleScreenCover?: () => void;
   isSplitView?: boolean;
   paneLabel?: "left" | "right";
   onSendKeyEvent?: (session: RemoteSession, type: "keydown" | "keyup", key: string, code?: string) => void;
@@ -33,6 +36,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
   onFocus,
   onClose,
   onToggleFullscreen,
+  onToggleScreenCover,
   isSplitView = false,
   paneLabel,
   onSendKeyEvent,
@@ -359,6 +363,17 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
               <Monitor size={13} />
             </button>
 
+            <button
+              type="button"
+              className={`pane-header-btn ${session.isBlackScreen ? "active" : ""}`}
+              aria-pressed={session.isBlackScreen}
+              disabled={session.viewOnly}
+              onClick={onToggleScreenCover}
+              title={SCREEN_COVER_TITLE}
+            >
+              <EyeOff size={13} />
+            </button>
+
             {onToggleFullscreen && (
               <button
                 type="button"
@@ -464,6 +479,18 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
               >
                 <Monitor size={14} />
                 <span>Display {sessionMonitor + 1}</span>
+              </button>
+
+              {/* 화면 가림 */}
+              <button
+                className={`toolbar-btn ${session.isBlackScreen ? "active" : ""}`}
+                aria-pressed={session.isBlackScreen}
+                disabled={session.viewOnly}
+                onClick={onToggleScreenCover}
+                title={SCREEN_COVER_TITLE}
+              >
+                <EyeOff size={14} />
+                <span>화면 가림</span>
               </button>
 
               {/* 한/영 전환 */}

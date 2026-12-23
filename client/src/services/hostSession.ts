@@ -1,5 +1,6 @@
 import { ControlTurns } from "./controlTurns";
 import { sendCandidate } from "./otherNetworks";
+import { CoverState } from "./screenCover";
 import { preferH264 } from "./sdp";
 
 /** 연결이 끊긴 게스트를 기다리는 시간. */
@@ -40,6 +41,7 @@ export class HostSession {
   private guests = new Map<string, ConnectedGuest>();
   private turns = new ControlTurns();
   private newest = "";
+  private covered = false;
 
   constructor(private handlers: () => HostSessionHandlers) {}
 
@@ -101,6 +103,12 @@ export class HostSession {
     }
   }
 
+  /** 이 PC의 모니터가 가려졌는지 모든 게스트에게 알린다. */
+  tellCover(state: CoverState) {
+    this.covered = state.covered;
+    for (const guest of this.guests.values()) this.sendCover(guest, state);
+  }
+
   isController(from: string | undefined) {
     return (from ?? this.newest) === this.turns.controller;
   }
@@ -143,7 +151,10 @@ export class HostSession {
 
   private listenControl(guest: ConnectedGuest, channel: RTCDataChannel) {
     guest.control = channel;
-    channel.onopen = () => this.announce();
+    channel.onopen = () => {
+      this.announce();
+      this.sendCover(guest, { covered: this.covered });
+    };
     channel.onmessage = ({ data }) => this.receive(guest.id, JSON.parse(data));
   }
 
@@ -153,6 +164,10 @@ export class HostSession {
     channel.onmessage = ({ data }) => {
       if (this.isController(guest.id)) this.handlers().onFlow(JSON.parse(data));
     };
+  }
+
+  private sendCover({ control }: ConnectedGuest, state: CoverState) {
+    if (control?.readyState === "open") control.send(JSON.stringify({ type: "screen-cover", ...state }));
   }
 
   /** 누가 제어하는지 모든 게스트와 이 PC에 알린다. */

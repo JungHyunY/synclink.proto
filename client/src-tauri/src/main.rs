@@ -757,164 +757,10 @@ fn restart_app(app_handle: AppHandle) {
     app_handle.restart();
 }
 
-#[cfg(target_os = "macos")]
-mod mac_brightness {
-    use std::ffi::CString;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    static SAVED_BRIGHTNESS: AtomicU32 = AtomicU32::new(70);
-
-    extern "C" {
-        fn dlopen(filename: *const std::os::raw::c_char, flag: std::os::raw::c_int) -> *mut std::ffi::c_void;
-        fn dlsym(handle: *mut std::ffi::c_void, symbol: *const std::os::raw::c_char) -> *mut std::ffi::c_void;
-        fn dlclose(handle: *mut std::ffi::c_void) -> std::os::raw::c_int;
-    }
-
-    pub fn set_display_brightness(zero: bool) {
-        unsafe {
-            let path = CString::new("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices").unwrap();
-            let handle = dlopen(path.as_ptr(), 1);
-            if handle.is_null() {
-                eprintln!("[Brightness] Failed to load DisplayServices.framework");
-                return;
-            }
-
-            let set_sym = CString::new("DisplayServicesSetBrightness").unwrap();
-            let set_ptr = dlsym(handle, set_sym.as_ptr());
-
-            let get_sym = CString::new("DisplayServicesGetBrightness").unwrap();
-            let get_ptr = dlsym(handle, get_sym.as_ptr());
-
-            if !set_ptr.is_null() {
-                type SetFn = unsafe extern "C" fn(u32, f32) -> i32;
-                type GetFn = unsafe extern "C" fn(u32, *mut f32) -> i32;
-                let set_fn: SetFn = std::mem::transmute(set_ptr);
-
-                if zero {
-                    if !get_ptr.is_null() {
-                        let get_fn: GetFn = std::mem::transmute(get_ptr);
-                        let mut curr: f32 = 0.7;
-                        if get_fn(1, &mut curr) == 0 && curr > 0.05 {
-                            SAVED_BRIGHTNESS.store((curr * 100.0) as u32, Ordering::SeqCst);
-                        }
-                    }
-                    for d in 1..=4 {
-                        set_fn(d, 0.0);
-                    }
-                    println!("[Brightness] Displays dimmed to 0.0 (Curtain mode ON)");
-                } else {
-                    let target = (SAVED_BRIGHTNESS.load(Ordering::SeqCst) as f32) / 100.0;
-                    let restore_val = if target > 0.05 { target } else { 0.7 };
-                    for d in 1..=4 {
-                        set_fn(d, restore_val);
-                    }
-                    println!("[Brightness] Displays restored to {} (Curtain mode OFF)", restore_val);
-                }
-            } else {
-                eprintln!("[Brightness] DisplayServicesSetBrightness symbol not found");
-            }
-
-            dlclose(handle);
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-mod win_curtain {
-    use std::sync::Mutex;
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct Ramp {
-        pub red: [u16; 256],
-        pub green: [u16; 256],
-        pub blue: [u16; 256],
-    }
-
-    static SAVED_RAMP: Mutex<Option<Ramp>> = Mutex::new(None);
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetDC(hWnd: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
-        fn ReleaseDC(hWnd: *mut std::ffi::c_void, hDC: *mut std::ffi::c_void) -> i32;
-    }
-
-    #[link(name = "gdi32")]
-    extern "system" {
-        fn GetDeviceGammaRamp(hDC: *mut std::ffi::c_void, lpRamp: *mut std::ffi::c_void) -> i32;
-        fn SetDeviceGammaRamp(hDC: *mut std::ffi::c_void, lpRamp: *const std::ffi::c_void) -> i32;
-    }
-
-    pub fn set_display_blackout(blackout: bool) {
-        unsafe {
-            let hdc = GetDC(std::ptr::null_mut());
-            if hdc.is_null() {
-                eprintln!("⚠️ Failed to get Screen DC for privacy mode");
-                return;
-            }
-
-            if blackout {
-                let mut current_ramp = Ramp {
-                    red: [0; 256],
-                    green: [0; 256],
-                    blue: [0; 256],
-                };
-                if GetDeviceGammaRamp(hdc, &mut current_ramp as *mut _ as *mut std::ffi::c_void) != 0 {
-                    if let Ok(mut saved) = SAVED_RAMP.lock() {
-                        if saved.is_none() {
-                            *saved = Some(current_ramp);
-                        }
-                    }
-                }
-
-                let black_ramp = Ramp {
-                    red: [0; 256],
-                    green: [0; 256],
-                    blue: [0; 256],
-                };
-                let res = SetDeviceGammaRamp(hdc, &black_ramp as *const _ as *const std::ffi::c_void);
-                println!("🔒 Windows Display Curtain Mode (Blackout): {}", res != 0);
-            } else {
-                let mut restored = false;
-                if let Ok(mut saved) = SAVED_RAMP.lock() {
-                    if let Some(orig) = saved.take() {
-                        let res = SetDeviceGammaRamp(hdc, &orig as *const _ as *const std::ffi::c_void);
-                        println!("🔓 Windows Display Curtain Mode restored: {}", res != 0);
-                        restored = true;
-                    }
-                }
-                if !restored {
-                    let mut default_ramp = Ramp {
-                        red: [0; 256],
-                        green: [0; 256],
-                        blue: [0; 256],
-                    };
-                    for i in 0..256 {
-                        let val = ((i as u32 * 65535) / 255) as u16;
-                        default_ramp.red[i] = val;
-                        default_ramp.green[i] = val;
-                        default_ramp.blue[i] = val;
-                    }
-                    SetDeviceGammaRamp(hdc, &default_ramp as *const _ as *const std::ffi::c_void);
-                    println!("🔓 Windows Display Curtain Mode restored to default ramp");
-                }
-            }
-
-            ReleaseDC(std::ptr::null_mut(), hdc);
-        }
-    }
-}
-
+/// 이 기기의 모니터를 가리거나 되돌리고, 지금 가려져 있는지 돌려준다.
 #[command]
-async fn set_privacy_mode(enabled: bool) {
-    #[cfg(target_os = "macos")]
-    {
-        mac_brightness::set_display_brightness(enabled);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        win_curtain::set_display_blackout(enabled);
-    }
+async fn set_privacy_mode(app_handle: AppHandle, enabled: bool) -> bool {
+    screen_cover::set(&app_handle, enabled)
 }
 
 #[command]
@@ -1068,11 +914,16 @@ mod kvm_manager;
 #[cfg(target_os = "macos")]
 mod mac_addresses;
 #[cfg(target_os = "macos")]
+mod mac_cover;
+#[cfg(target_os = "macos")]
 mod mac_mouse;
 #[cfg(any(target_os = "macos", test))]
 mod mac_shortcuts;
 mod power_manager;
+mod screen_cover;
 mod tray_manager;
+#[cfg(target_os = "windows")]
+mod windows_cover;
 #[cfg(target_os = "windows")]
 mod windows_hooks;
 
@@ -1224,6 +1075,11 @@ fn main() {
             hide_to_tray,
             exit_app
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                screen_cover::set(app_handle, false);
+            }
+        });
 }

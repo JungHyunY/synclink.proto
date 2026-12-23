@@ -16,6 +16,7 @@ export interface RemoteSession {
   fps: number;
   quality: number;
   monitor: number;
+  /** 상대 기기가 자기 모니터를 가렸다고 알려 왔다. */
   isBlackScreen: boolean;
   viewOnly: boolean;
   /** 직접 연결이 막혀 서버 중계를 거치고 있는가. */
