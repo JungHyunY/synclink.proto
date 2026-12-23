@@ -348,12 +348,15 @@ function App() {
   // ─── 끊긴 기본 세션 자동 재연결 ───
   const primaryTargetRef = useRef<{ id: string; pin: string } | null>(null);
   const [reconnectNotice, setReconnectNotice] = useState<string | null>(null);
+  /** 이번 세션에서 P2P가 한 번이라도 연결됐는가. 서버 인증만 된 상태와 구분한다. */
+  const hasLinkedRef = useRef(false);
   const reconnectorRef = useRef<Reconnector>(null!);
   reconnectorRef.current ??= new Reconnector({
     onWaiting: (attempt, delayMs) => {
       setStatus("Reconnecting");
       rejoinAsViewerRef.current = isViewOnlyRef.current;
-      setReconnectNotice(`연결이 끊겨 ${delayMs / 1000}초 후 다시 연결합니다 (${attempt}/${RECONNECT_DELAYS_MS.length})`);
+      const reason = hasLinkedRef.current ? "연결이 끊겨" : "두 기기를 직접 연결하지 못해";
+      setReconnectNotice(`${reason} ${delayMs / 1000}초 후 다시 연결합니다 (${attempt}/${RECONNECT_DELAYS_MS.length})`);
     },
     connect: () => {
       peerRef.current?.close();
@@ -362,7 +365,11 @@ function App() {
     },
     onGiveUp: () => {
       endSession();
-      showDialog({ type: "error", title: "연결 끊김", message: "원격 기기에 다시 연결하지 못했습니다. 기기가 켜져 있고 네트워크에 연결되어 있는지 확인해 주세요." });
+      showDialog(
+        hasLinkedRef.current
+          ? { type: "error", title: "연결 끊김", message: "원격 기기에 다시 연결하지 못했습니다. 기기가 켜져 있고 네트워크에 연결되어 있는지 확인해 주세요." }
+          : { type: "error", title: "직접 연결할 수 없음", message: "PIN은 확인됐지만 두 기기 사이의 네트워크가 막혀 있습니다. 두 기기를 같은 네트워크에 연결하거나, 양쪽에서 Tailscale 같은 VPN을 켠 뒤 다시 시도해 주세요." },
+      );
     },
   });
 
@@ -1614,6 +1621,7 @@ function App() {
       if (peer.connectionState === "connected") {
         setStatus("Connected");
         setIsConnected(true);
+        hasLinkedRef.current = true;
         reconnectorRef.current.connected();
         setReconnectNotice(null);
       } else if (peer.connectionState === "disconnected" || peer.connectionState === "failed") {
@@ -2205,6 +2213,7 @@ function App() {
 
     // 기본 세션 연결 시작
     primaryTargetRef.current = { id: cleanId, pin };
+    hasLinkedRef.current = false;
     reconnectorRef.current.start();
     setReconnectNotice(null);
     setIsConnecting(true);
