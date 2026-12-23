@@ -62,19 +62,12 @@ import { ViewOnlyNotice } from "./components/ViewOnlyNotice";
 import { TabItem, LayoutMode, ActivePane, RemoteSession, PendingNewSession } from "./types/session";
 import { startSecondarySession } from "./services/secondarySession";
 import { Guest, HostSession, HostSessionHandlers } from "./services/hostSession";
+import { STUN_SERVERS } from "./services/iceServers";
 import { sendCandidate } from "./services/otherNetworks";
 import { DEFAULT_PIN, generatePin } from "./services/pin";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./services/reconnector";
 import { drawScreenFrames } from "./services/screenFrames";
 import { preferH264 } from "./services/sdp";
-
-const ICE_SERVERS = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-    { urls: "stun:stun.cloudflare.com:3478" },
-  ],
-};
 
 const openExternalLink = async (url: string) => {
   try {
@@ -1300,7 +1293,7 @@ function App() {
   };
 
   hostHandlersRef.current = {
-    iceServers: ICE_SERVERS,
+    iceServers: STUN_SERVERS,
     signal: (event, payload) => socketRef.current?.emit(event, { ...payload, caller: socketRef.current.id }),
     screen: () => (captureStreamRef.current ??= captureCanvasRef.current?.captureStream() ?? null),
     onControl: (payload) => handleControlMessage(payload),
@@ -1564,7 +1557,7 @@ function App() {
 
   // WebRTC Peer Connection Factory (게스트 쪽. 호스트 쪽은 services/hostSession.ts)
   const createPeerConnection = (targetId: string) => {
-    const peer = new RTCPeerConnection(ICE_SERVERS);
+    const peer = new RTCPeerConnection({ iceServers: STUN_SERVERS });
 
     // Setup DataChannels (Flow mode & Remote Control mode)
     const flowChannel = peer.createDataChannel("synclink-flow", { ordered: false, maxRetransmits: 0 });

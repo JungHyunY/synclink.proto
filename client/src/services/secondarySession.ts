@@ -1,16 +1,9 @@
 import { io, Socket } from "socket.io-client";
+import { STUN_SERVERS } from "./iceServers";
 import { sendCandidate } from "./otherNetworks";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./reconnector";
 import { RemoteSession } from "../types/session";
 import { preferH264 } from "./sdp";
-
-const ICE_SERVERS = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-    { urls: "stun:stun.cloudflare.com:3478" },
-  ],
-};
 
 export function startSecondarySession({
   sessionId: customSessionId,
@@ -122,7 +115,7 @@ export function startSecondarySession({
 
   const createPeer = (hostTargetId: string) => {
     peer?.close();
-    const pc = new RTCPeerConnection(ICE_SERVERS);
+    const pc = new RTCPeerConnection({ iceServers: STUN_SERVERS });
     peer = pc;
     sessionObj.peer = pc;
 
