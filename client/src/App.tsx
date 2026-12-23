@@ -725,7 +725,6 @@ function App() {
     }
   }, [preventSleep, isHostingActive, autoHostStandby, isMainWindow]);
 
-  const [availableMonitors, setAvailableMonitors] = useState<any[]>([]);
   const [remoteMediaStream, setRemoteMediaStream] = useState<MediaStream | null>(null);
 
   const handleSetFlowMode = (m: "screen" | "flow") => {
@@ -1224,16 +1223,6 @@ function App() {
       } catch (err) {
         console.warn("Autostart status fetch error:", err);
       }
-
-      // Fetch Display Monitors for KVM Flow calculation
-      try {
-        const monList = await invoke<any[]>("get_monitors");
-        if (monList && monList.length > 0) {
-          setAvailableMonitors(monList);
-        }
-      } catch (err) {
-        console.warn("Monitors fetch error:", err);
-      }
     };
     init();
     // macOS 환경에서 권한이 아직 승인되지 않았을 때만 선별 폴링 (Windows IPC 불필요 호출 및 UI 프리징 원천 방지)
@@ -1498,6 +1487,12 @@ function App() {
     setIsViewOnly(!controlling);
   };
 
+  /** 상대에게 넘어간 키보드와 마우스를 이 PC로 되돌린다. */
+  const releaseKvmControl = () => {
+    setIsControllingFlowRemote(false);
+    invoke("release_kvm_control").catch(() => {});
+  };
+
   // Setup WebRTC Flow DataChannel
   const setupFlowChannel = (channel: RTCDataChannel) => {
     flowChannelRef.current = channel;
@@ -1506,7 +1501,7 @@ function App() {
     };
     channel.onclose = () => {
       console.log("🌊 WebRTC DataChannel (Flow) closed");
-      setIsControllingFlowRemote(false);
+      if (flowChannelRef.current === channel) releaseKvmControl();
     };
     channel.onmessage = (event) => {
       try {
@@ -1518,39 +1513,37 @@ function App() {
     };
   };
 
-  const handleRemoteFlowMessage = (data: any) => {
+  const handleRemoteFlowMessage = async (data: any) => {
+    if (!isMainWindow) return;
+    if (!isHostRef.current) {
+      if (data.type === "leave") {
+        setIsControllingFlowRemote(false);
+        invoke("release_kvm_control", { x: data.normX, y: data.normY }).catch(() => {});
+      }
+      return;
+    }
     try {
       if (data.type === "enter") {
-        const sw = availableMonitors[0]?.width || 1920;
-        const sh = availableMonitors[0]?.height || 1080;
-        let x = sw / 2;
-        let y = (data.normY || 0.5) * sh;
-        if (data.direction === "right") { // Local moved right, remote enters left
-          x = 10;
-        } else if (data.direction === "left") { // Local moved left, remote enters right
-          x = sw - 10;
-        } else if (data.direction === "top") { // Local moved up, remote enters bottom
-          x = (data.normX || 0.5) * sw;
-          y = sh - 10;
-        } else if (data.direction === "bottom") { // Local moved down, remote enters top
-          x = (data.normX || 0.5) * sw;
-          y = 10;
-        }
-        invoke("remote_mouse_move", { x: x / sw, y: y / sh, monitorIndex: 0 }).catch(() => {});
+        await invoke("kvm_pointer_enter", { direction: data.direction, x: data.normX ?? 0.5, y: data.normY ?? 0.5 });
       } else if (data.type === "delta") {
-        invoke("remote_mouse_move_relative", { dx: data.dx, dy: data.dy }).catch(() => {});
+        const dragging = [...heldInputsRef.current.keys()].some((id) => id.startsWith("button:"));
+        const left = await invoke<[number, number] | null>("kvm_pointer_move", { dx: data.dx, dy: data.dy, dragging });
+        if (!left) return;
+        releaseHeldInputs();
+        flowChannelRef.current?.send(JSON.stringify({ type: "leave", normX: left[0], normY: left[1] }));
       } else if (data.type === "button") {
-        if (data.state === "down") {
-          invoke("remote_mouse_down", { button: data.button }).catch(() => {});
-        } else {
-          invoke("remote_mouse_up", { button: data.button }).catch(() => {});
-        }
+        await executeControlEvent({ type: data.state === "down" ? "mousedown" : "mouseup", button: data.button });
       } else if (data.type === "wheel") {
-        invoke("remote_mouse_wheel", { deltaY: Math.round(data.deltaY || 0) }).catch(() => {});
+        await executeControlEvent({ type: "wheel", deltaY: data.deltaY });
       } else if (data.type === "key") {
-        invoke("remote_keyboard_event", { state: data.state, key: data.key }).catch(() => {});
+        await executeControlEvent({
+          type: data.state === "down" ? "keydown" : "keyup",
+          key: data.key,
+          code: data.code,
+          clientOS: "windows",
+        });
       } else if (data.type === "exit") {
-        // Remote released control
+        releaseHeldInputs();
       }
     } catch (err) {
       console.error("Error executing remote flow input:", err);
@@ -1564,7 +1557,7 @@ function App() {
     const peer = new RTCPeerConnection({ iceServers: iceServersRef.current });
 
     // Setup DataChannels (Flow mode & Remote Control mode)
-    const flowChannel = peer.createDataChannel("synclink-flow", { ordered: false, maxRetransmits: 0 });
+    const flowChannel = peer.createDataChannel("synclink-flow", { ordered: true });
     setupFlowChannel(flowChannel);
 
     const ctrlChannel = peer.createDataChannel("synclink-control", { ordered: true });
@@ -1636,117 +1629,28 @@ function App() {
     }
   };
 
-  // Tauri KVM Flow Event Listeners
+  // 이 PC에서 가로챈 KVM 입력을 상대에게 보낸다
   useEffect(() => {
-    let unlistenEntered: (() => void) | undefined;
-    let unlistenDelta: (() => void) | undefined;
-    let unlistenBtn: (() => void) | undefined;
-    let unlistenWheel: (() => void) | undefined;
-    let unlistenKey: (() => void) | undefined;
-    let unlistenExited: (() => void) | undefined;
-
-    const setupListeners = async () => {
-      unlistenEntered = await listen("kvm-entered", (e: any) => {
-        setIsControllingFlowRemote(true);
-        if (flowChannelRef.current?.readyState === "open") {
-          flowChannelRef.current.send(
-            JSON.stringify({
-              type: "enter",
-              direction: flowDirection,
-              normX: e.payload?.normalizedX,
-              normY: e.payload?.normalizedY,
-            })
-          );
-        }
-      });
-
-      unlistenDelta = await listen("kvm-mouse-delta", (e: any) => {
-        if (flowChannelRef.current?.readyState === "open") {
-          flowChannelRef.current.send(
-            JSON.stringify({
-              type: "delta",
-              dx: e.payload?.dx,
-              dy: e.payload?.dy,
-            })
-          );
-        }
-      });
-
-      unlistenBtn = await listen("kvm-mouse-button", (e: any) => {
-        if (flowChannelRef.current?.readyState === "open") {
-          flowChannelRef.current.send(
-            JSON.stringify({
-              type: "button",
-              button: e.payload?.button,
-              state: e.payload?.state,
-            })
-          );
-        }
-      });
-
-      unlistenWheel = await listen("kvm-mouse-wheel", (e: any) => {
-        if (flowChannelRef.current?.readyState === "open") {
-          flowChannelRef.current.send(
-            JSON.stringify({
-              type: "wheel",
-              deltaY: e.payload?.deltaY,
-            })
-          );
-        }
-      });
-
-      unlistenKey = await listen("kvm-key", (e: any) => {
-        if (flowChannelRef.current?.readyState === "open") {
-          flowChannelRef.current.send(
-            JSON.stringify({
-              type: "key",
-              key: e.payload?.key,
-              state: e.payload?.state,
-            })
-          );
-        }
-      });
-
-      unlistenExited = await listen("kvm-exited", () => {
-        setIsControllingFlowRemote(false);
-        if (flowChannelRef.current?.readyState === "open") {
-          flowChannelRef.current.send(JSON.stringify({ type: "exit" }));
-        }
-      });
-    };
-
-    setupListeners();
-
+    const listening = listen<any>("kvm-input", ({ payload }) => {
+      if (payload.type === "enter") setIsControllingFlowRemote(true);
+      if (payload.type === "exit") setIsControllingFlowRemote(false);
+      const channel = flowChannelRef.current;
+      if (channel?.readyState === "open") channel.send(JSON.stringify(payload));
+      else releaseKvmControl(); // 보낼 곳이 없는데 입력을 붙잡고 있으면 이 PC를 쓸 수 없다
+    });
     return () => {
-      if (unlistenEntered) unlistenEntered();
-      if (unlistenDelta) unlistenDelta();
-      if (unlistenBtn) unlistenBtn();
-      if (unlistenWheel) unlistenWheel();
-      if (unlistenKey) unlistenKey();
-      if (unlistenExited) unlistenExited();
+      listening.then((unlisten) => unlisten());
     };
-  }, [flowDirection]);
+  }, []);
 
   // Sync KVM Mode to Rust Backend (Only Guest controls remote, Host must NOT trap its mouse)
+  const isKvmReady = isConnected && flowMode === "flow" && !isHostRef.current && !isViewOnly && !reconnectNotice;
   useEffect(() => {
-    if (isConnected && flowMode === "flow" && !isHostRef.current) {
-      invoke("enable_kvm_mode", {
-        enabled: true,
-        direction: flowDirection,
-        screenWidth: availableMonitors[0]?.width || 1920,
-        screenHeight: availableMonitors[0]?.height || 1080,
-      }).catch((e) => console.error("Failed to enable KVM mode:", e));
-    } else {
-      invoke("enable_kvm_mode", {
-        enabled: false,
-        direction: flowDirection,
-        screenWidth: 1920,
-        screenHeight: 1080,
-      }).catch(() => {});
-      invoke("release_kvm_control").catch(() => {});
-      setIsControllingFlowRemote(false);
-    }
-  }, [isConnected, flowMode, flowDirection, availableMonitors]);
+    invoke("enable_kvm_mode", { enabled: isKvmReady, direction: flowDirection }).catch((e) =>
+      console.error("Failed to set KVM mode:", e),
+    );
+    if (!isKvmReady) releaseKvmControl();
+  }, [isKvmReady, flowDirection]);
 
   // Initialize Socket.io Connection
   useEffect(() => {
@@ -2561,21 +2465,10 @@ function App() {
       isViewOnlyRef.current = false;
       rejoinAsViewerRef.current = false;
 
-      // 4. KVM 모드 정리
-      if (flowModeRef.current === "flow") {
-        invoke("enable_kvm_mode", {
-          enabled: false,
-          direction: flowDirection,
-          screenWidth: 1920,
-          screenHeight: 1080,
-        }).catch(() => {});
-        invoke("release_kvm_control").catch(() => {});
-      }
-
       setStatus("Ready");
       setPing(null);
 
-      // 5. 호스트 창 복구 (메인 창인 경우)
+      // 4. 호스트 창 복구 (메인 창인 경우)
       if (isMainWindow && isHostRef.current) {
         hostSessionRef.current.closeAll();
         setIsHostingActive(false);
@@ -3353,14 +3246,14 @@ function App() {
                               <span className="guide-num">4</span>
                               <div>
                                 <strong>비상 탈출 핫키 (Fail-Safe)</strong>
-                                <p>상대 PC 조작 중 언제든 <strong>Esc 키</strong>를 누르면 즉시 내 PC로 제어권이 안전하게 복귀됩니다.</p>
+                                <p>상대 PC 조작 중 언제든 <strong>Ctrl + Alt + Esc</strong>를 누르면 즉시 내 PC로 제어권이 안전하게 복귀됩니다.</p>
                               </div>
                             </div>
                           </div>
                         </div>
 
                         <p className="flow-tip-text" style={{ marginTop: "10px" }}>
-                          💡 화면 경계 끝으로 마우스를 밀면 상대 PC로 마우스와 키보드가 즉시 넘어갑니다. (비상 탈출: <strong>Esc 키</strong>)
+                          💡 화면 경계 끝으로 마우스를 밀면 상대 PC로 마우스와 키보드가 즉시 넘어갑니다. (비상 탈출: <strong>Ctrl + Alt + Esc</strong>)
                         </p>
                       </div>
                     )}
@@ -5001,7 +4894,7 @@ function App() {
                       setIsControllingFlowRemote(false);
                     }}
                   >
-                    내 PC로 커서 복귀 (Esc)
+                    내 PC로 커서 복귀 (Ctrl+Alt+Esc)
                   </button>
                   <button
                     type="button"
@@ -5019,7 +4912,7 @@ function App() {
                 <p className="flow-tip-text">
                   💡 마우스를 화면 <strong>{flowDirection === "right" ? "오른쪽" : flowDirection === "left" ? "왼쪽" : flowDirection === "top" ? "위쪽" : "아래쪽"}</strong> 끝으로 밀면 상대 PC로 마우스와 키보드가 넘어갑니다.
                   <br />
-                  언제든 <strong>Esc 키</strong>를 누르면 즉시 내 PC로 제어권이 복귀됩니다.
+                  들어온 쪽 화면 끝으로 되돌아가거나 <strong>Ctrl + Alt + Esc</strong>를 누르면 즉시 내 PC로 제어권이 복귀됩니다.
                 </p>
               </div>
             </div>

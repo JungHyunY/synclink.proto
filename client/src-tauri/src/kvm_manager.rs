@@ -1,7 +1,8 @@
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use crate::input_capture::{Bounds, Capture, Edge, Message, RemotePointer, Step, Verdict};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 #[repr(C)]
@@ -16,16 +17,6 @@ extern "system" {
     fn GetCursorPos(lpPoint: *mut WinPoint) -> i32;
     fn SetCursorPos(X: i32, Y: i32) -> i32;
     fn GetSystemMetrics(nIndex: i32) -> i32;
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct ScreenBounds {
-    pub min_x: f64,
-    pub min_y: f64,
-    pub max_x: f64,
-    pub max_y: f64,
-    pub width: f64,
-    pub height: f64,
 }
 
 #[cfg(target_os = "windows")]
@@ -49,17 +40,23 @@ struct MacPoint {
 }
 
 #[cfg(target_os = "macos")]
+#[repr(C)]
+struct MacRect {
+    origin: MacPoint,
+    size: MacPoint,
+}
+
+#[cfg(target_os = "macos")]
 extern "C" {
     fn CGEventCreate(source: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     fn CGEventGetLocation(event: *mut std::ffi::c_void) -> MacPoint;
     fn CFRelease(cf: *mut std::ffi::c_void);
     fn CGWarpMouseCursorPosition(newCursorPosition: MacPoint) -> i32;
-    fn CGMainDisplayID() -> u32;
-    fn CGDisplayPixelsWide(display: u32) -> usize;
-    fn CGDisplayPixelsHigh(display: u32) -> usize;
+    fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGDisplayBounds(display: u32) -> MacRect;
 }
 
-pub fn get_virtual_screen_bounds() -> ScreenBounds {
+pub fn get_virtual_screen_bounds() -> Bounds {
     #[cfg(target_os = "windows")]
     unsafe {
         let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
@@ -67,57 +64,49 @@ pub fn get_virtual_screen_bounds() -> ScreenBounds {
         let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
         let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
         if vw > 0 && vh > 0 {
-            return ScreenBounds {
+            return Bounds {
                 min_x: vx as f64,
                 min_y: vy as f64,
                 max_x: (vx + vw) as f64,
                 max_y: (vy + vh) as f64,
-                width: vw as f64,
-                height: vh as f64,
             };
         }
         let w = GetSystemMetrics(SM_CXSCREEN);
         let h = GetSystemMetrics(SM_CYSCREEN);
         if w > 0 && h > 0 {
-            return ScreenBounds {
+            return Bounds {
                 min_x: 0.0,
                 min_y: 0.0,
                 max_x: w as f64,
                 max_y: h as f64,
-                width: w as f64,
-                height: h as f64,
             };
         }
     }
     #[cfg(target_os = "macos")]
     unsafe {
-        let d = CGMainDisplayID();
-        let w = CGDisplayPixelsWide(d);
-        let h = CGDisplayPixelsHigh(d);
-        if w > 0 && h > 0 {
-            return ScreenBounds {
-                min_x: 0.0,
-                min_y: 0.0,
-                max_x: w as f64,
-                max_y: h as f64,
-                width: w as f64,
-                height: h as f64,
-            };
+        let mut displays = [0u32; 16];
+        let mut count = 0;
+        CGGetActiveDisplayList(displays.len() as u32, displays.as_mut_ptr(), &mut count);
+        let all = displays[..count as usize].iter().map(|display| {
+            let MacRect { origin, size } = CGDisplayBounds(*display);
+            Bounds { min_x: origin.x, min_y: origin.y, max_x: origin.x + size.x, max_y: origin.y + size.y }
+        });
+        let union = all.reduce(|a, b| Bounds {
+            min_x: a.min_x.min(b.min_x),
+            min_y: a.min_y.min(b.min_y),
+            max_x: a.max_x.max(b.max_x),
+            max_y: a.max_y.max(b.max_y),
+        });
+        if let Some(bounds) = union {
+            return bounds;
         }
     }
-    ScreenBounds {
+    Bounds {
         min_x: 0.0,
         min_y: 0.0,
         max_x: 1920.0,
         max_y: 1080.0,
-        width: 1920.0,
-        height: 1080.0,
     }
-}
-
-pub fn get_os_screen_size() -> (f64, f64) {
-    let b = get_virtual_screen_bounds();
-    (b.width, b.height)
 }
 
 pub fn get_os_cursor_pos() -> Option<(f64, f64)> {
@@ -156,246 +145,143 @@ pub fn set_os_cursor_pos(x: f64, y: f64) {
     }
 }
 
-pub struct KvmState {
-    pub is_enabled: AtomicBool,
-    pub is_controlling_remote: AtomicBool,
-    pub direction: Mutex<String>, // "right", "left", "top", "bottom"
-    pub screen_width: AtomicUsize,
-    pub screen_height: AtomicUsize,
+/// 이 PC의 입력을 넘길지 정한다.
+static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
+/// 상대가 KVM으로 이 기기의 커서를 움직이는 중이면 그 위치.
+static POINTER: Mutex<Option<RemotePointer>> = Mutex::new(None);
+static OUTBOX: OnceLock<Sender<Outgoing>> = OnceLock::new();
+/// 마우스 이동은 이 간격으로 모아 보낸다.
+const MOVE_INTERVAL: Duration = Duration::from_millis(8);
+
+enum Outgoing {
+    Kvm(Message),
+    Session(Message),
 }
 
-impl Default for KvmState {
-    fn default() -> Self {
-        Self {
-            is_enabled: AtomicBool::new(false),
-            is_controlling_remote: AtomicBool::new(false),
-            direction: Mutex::new("right".to_string()),
-            screen_width: AtomicUsize::new(1920),
-            screen_height: AtomicUsize::new(1080),
-        }
-    }
-}
-
-pub static KVM_STATE: Mutex<Option<KvmState>> = Mutex::new(None);
-
-pub fn init_kvm(app_handle: AppHandle) {
-    let mut state_guard = KVM_STATE.lock().unwrap();
-    if state_guard.is_some() {
+pub fn init_kvm(app: AppHandle) {
+    let (outbox, inbox) = mpsc::channel();
+    if OUTBOX.set(outbox).is_err() {
         return;
     }
-    *state_guard = Some(KvmState::default());
-    drop(state_guard);
+    thread::spawn(move || deliver(app, inbox));
+    #[cfg(not(target_os = "windows"))]
+    thread::spawn(poll_cursor);
+}
 
-    // 1. Cursor Border Detection & Smooth Edge-Trapping Thread
-    let app_clone = app_handle.clone();
-    thread::spawn(move || {
-        let mut anchor_pos: Option<(f64, f64)> = None;
-
-        loop {
-            thread::sleep(Duration::from_millis(8)); // ~125Hz polling
-
-            let (is_enabled, is_controlling, dir) = {
-                let guard = KVM_STATE.lock().unwrap();
-                if let Some(ref state) = *guard {
-                    (
-                        state.is_enabled.load(Ordering::Relaxed),
-                        state.is_controlling_remote.load(Ordering::Relaxed),
-                        state.direction.lock().unwrap().clone(),
-                    )
-                } else {
-                    continue;
-                }
-            };
-
-            if !is_enabled {
-                anchor_pos = None;
+fn deliver(app: AppHandle, inbox: mpsc::Receiver<Outgoing>) {
+    let mut moved = (0.0, 0.0);
+    let mut last_move = Instant::now();
+    loop {
+        let next = if moved == (0.0, 0.0) {
+            inbox.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            inbox.recv_timeout(MOVE_INTERVAL.saturating_sub(last_move.elapsed()))
+        };
+        if let Ok(Outgoing::Kvm(Message::Delta { dx, dy })) = next {
+            moved = (moved.0 + dx, moved.1 + dy);
+            if last_move.elapsed() < MOVE_INTERVAL {
                 continue;
             }
-
-            // Always query the actual OS display resolution & multi-monitor virtual screen bounds
-            let bounds = get_virtual_screen_bounds();
-
-            if let Some((cur_x, cur_y)) = get_os_cursor_pos() {
-                if !is_controlling {
-                    anchor_pos = None;
-
-                    // Check if mouse hits the configured edge of the entire virtual screen (with 6px tolerance margin)
-                    let edge_margin = 6.0;
-                    let crossed = match dir.as_str() {
-                        "right" => cur_x >= (bounds.max_x - edge_margin),
-                        "left" => cur_x <= (bounds.min_x + edge_margin),
-                        "top" => cur_y <= (bounds.min_y + edge_margin),
-                        "bottom" => cur_y >= (bounds.max_y - edge_margin),
-                        _ => false,
-                    };
-
-                    if crossed {
-                        println!("🌊 [KVM Flow] Crossed edge to remote PC: {} ({}, {})", dir, cur_x, cur_y);
-                        {
-                            let guard = KVM_STATE.lock().unwrap();
-                            if let Some(ref state) = *guard {
-                                state.is_controlling_remote.store(true, Ordering::SeqCst);
-                            }
-                        }
-
-                        // Store the edge boundary where cursor crossed
-                        let anchor = match dir.as_str() {
-                            "right" => (bounds.max_x - 2.0, cur_y.clamp(bounds.min_y, bounds.max_y)),
-                            "left" => (bounds.min_x + 2.0, cur_y.clamp(bounds.min_y, bounds.max_y)),
-                            "top" => (cur_x.clamp(bounds.min_x, bounds.max_x), bounds.min_y + 2.0),
-                            "bottom" => (cur_x.clamp(bounds.min_x, bounds.max_x), bounds.max_y - 2.0),
-                            _ => (cur_x, cur_y),
-                        };
-                        anchor_pos = Some(anchor);
-
-                        // Notify frontend
-                        let norm_y = ((cur_y - bounds.min_y) / bounds.height.max(1.0)).clamp(0.0, 1.0);
-                        let norm_x = ((cur_x - bounds.min_x) / bounds.width.max(1.0)).clamp(0.0, 1.0);
-                        let _ = app_clone.emit("kvm-entered", serde_json::json!({
-                            "direction": dir,
-                            "normalizedX": norm_x,
-                            "normalizedY": norm_y
-                        }));
-                    }
-                } else {
-                    // Currently controlling remote PC
-                    if let Some((ax, ay)) = anchor_pos {
-                        let dx = cur_x - ax;
-                        let dy = cur_y - ay;
-
-                        // Check for natural return gesture (user pulling mouse firmly back to local screen)
-                        let returned = match dir.as_str() {
-                            "right" => dx < -25.0, // Moving back left
-                            "left" => dx > 25.0,   // Moving back right
-                            "top" => dy > 25.0,    // Moving back down
-                            "bottom" => dy < -25.0, // Moving back up
-                            _ => false,
-                        };
-
-                        if returned {
-                            println!("↩️ [KVM Flow] Mouse returned to local PC: {} (delta: {}, {})", dir, dx, dy);
-                            release_control();
-                            anchor_pos = None;
-
-                            // Place cursor comfortably inside local monitor so it doesn't immediately re-cross
-                            let return_x = match dir.as_str() {
-                                "right" => (bounds.max_x - 40.0).max(bounds.min_x),
-                                "left" => (bounds.min_x + 40.0).min(bounds.max_x),
-                                _ => cur_x,
-                            };
-                            let return_y = match dir.as_str() {
-                                "top" => (bounds.min_y + 40.0).min(bounds.max_y),
-                                "bottom" => (bounds.max_y - 40.0).max(bounds.min_y),
-                                _ => cur_y,
-                            };
-                            set_os_cursor_pos(return_x, return_y);
-
-                            let _ = app_clone.emit("kvm-exited", ());
-                            continue;
-                        }
-
-                        // Send mouse delta to remote PC
-                        if dx.abs() > 0.0 || dy.abs() > 0.0 {
-                            // Keep cursor silently pinned to the border anchor rather than jumping to center
-                            set_os_cursor_pos(ax, ay);
-
-                            let _ = app_clone.emit("kvm-mouse-delta", serde_json::json!({
-                                "dx": dx,
-                                "dy": dy
-                            }));
-                        }
-                    } else {
-                        // Fallback anchor if lost
-                        anchor_pos = Some((cur_x, cur_y));
-                    }
-                }
-            }
         }
-    });
-
-    // 2. Global Input Hook (Clicks & Keys) while controlling remote
-    // NOTE: On macOS, rdev::listen() crashes with SIGABRT (__TSMCheckThread: TSM must be used on main thread)
-    // when invoked on background threads because it tries to translate keycodes via Carbon TSM APIs.
-    // Therefore, rdev::listen is restricted to Windows where SetWindowsHookEx is thread-safe.
-    #[cfg(target_os = "windows")]
-    {
-        let app_clone_input = app_handle.clone();
-        thread::spawn(move || {
-            let _ = rdev::listen(move |event| {
-                let is_controlling = {
-                    let guard = KVM_STATE.lock().unwrap();
-                    if let Some(ref state) = *guard {
-                        state.is_enabled.load(Ordering::Relaxed) && state.is_controlling_remote.load(Ordering::Relaxed)
-                    } else {
-                        false
-                    }
-                };
-
-                if !is_controlling {
-                    return;
-                }
-
-                match event.event_type {
-                    rdev::EventType::ButtonPress(btn) => {
-                        let btn_str = match btn {
-                            rdev::Button::Right => "right",
-                            rdev::Button::Middle => "middle",
-                            _ => "left",
-                        };
-                        let _ = app_clone_input.emit("kvm-mouse-button", serde_json::json!({
-                            "button": btn_str,
-                            "state": "down"
-                        }));
-                    }
-                    rdev::EventType::ButtonRelease(btn) => {
-                        let btn_str = match btn {
-                            rdev::Button::Right => "right",
-                            rdev::Button::Middle => "middle",
-                            _ => "left",
-                        };
-                        let _ = app_clone_input.emit("kvm-mouse-button", serde_json::json!({
-                            "button": btn_str,
-                            "state": "up"
-                        }));
-                    }
-                    rdev::EventType::Wheel { delta_y, .. } => {
-                        let _ = app_clone_input.emit("kvm-mouse-wheel", serde_json::json!({
-                            // rdev는 위로 굴릴 때 양수다. 받는 쪽이 쓰는 브라우저 기준(아래로 100)에 맞춘다.
-                            "deltaY": delta_y * -100
-                        }));
-                    }
-                    rdev::EventType::KeyPress(key) => {
-                        // Emergency escape shortcut: Escape key
-                        if key == rdev::Key::Escape {
-                            println!("🛑 [KVM Flow] Emergency Escape pressed! Returning control to local PC.");
-                            release_control();
-                            let _ = app_clone_input.emit("kvm-exited", ());
-                            return;
-                        }
-
-                        let key_str = format!("{:?}", key);
-                        let _ = app_clone_input.emit("kvm-key", serde_json::json!({
-                            "key": key_str,
-                            "state": "down"
-                        }));
-                    }
-                    rdev::EventType::KeyRelease(key) => {
-                        let key_str = format!("{:?}", key);
-                        let _ = app_clone_input.emit("kvm-key", serde_json::json!({
-                            "key": key_str,
-                            "state": "up"
-                        }));
-                    }
-                    _ => {}
-                }
-            });
-        });
+        if moved != (0.0, 0.0) {
+            let _ = app.emit("kvm-input", Message::Delta { dx: moved.0, dy: moved.1 });
+            moved = (0.0, 0.0);
+            last_move = Instant::now();
+        }
+        match next {
+            Ok(Outgoing::Kvm(Message::Delta { .. })) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(Outgoing::Kvm(message)) => {
+                let _ = app.emit("kvm-input", message);
+            }
+            Ok(Outgoing::Session(message)) => {
+                let _ = app.emit("session-key", message);
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
     }
 }
 
-pub fn release_control() {
-    let guard = KVM_STATE.lock().unwrap();
-    if let Some(ref state) = *guard {
-        state.is_controlling_remote.store(false, Ordering::SeqCst);
+/// 입력 하나를 어떻게 할지 정하고 보낸다. 이 PC가 처리하지 말아야 하면 true.
+pub fn decide(judge: impl FnOnce(&mut Capture) -> Verdict) -> bool {
+    let verdict = judge(CAPTURE.lock().unwrap().get_or_insert_with(Capture::default));
+    let outgoing = match verdict {
+        Verdict::Local => return false,
+        Verdict::Kvm(None) => return true,
+        Verdict::Kvm(Some(message)) => Outgoing::Kvm(message),
+        Verdict::Session(message) => Outgoing::Session(message),
+    };
+    if matches!(outgoing, Outgoing::Kvm(Message::Enter { .. })) {
+        // 가운데에 두어야 어느 쪽으로든 화면 끝에 막히지 않고 움직인 거리를 잴 수 있다.
+        let (x, y) = get_virtual_screen_bounds().center();
+        set_os_cursor_pos(x, y);
     }
+    if let Some(outbox) = OUTBOX.get() {
+        let _ = outbox.send(outgoing);
+    }
+    true
+}
+
+/// Windows가 아닌 곳에서는 커서 위치를 계속 읽어 넘어갔는지 확인한다.
+#[cfg(not(target_os = "windows"))]
+fn poll_cursor() {
+    loop {
+        thread::sleep(MOVE_INTERVAL);
+        let bounds = get_virtual_screen_bounds();
+        let center = bounds.center();
+        let Some(at) = get_os_cursor_pos() else { continue };
+        let was_controlling = CAPTURE.lock().unwrap().as_ref().is_some_and(Capture::controlling);
+        let taken = decide(|capture| capture.moved(at, center, &bounds));
+        if taken && was_controlling && at != center {
+            set_os_cursor_pos(center.0, center.1);
+        }
+    }
+}
+
+fn change(update: impl FnOnce(&mut Capture)) {
+    let (session_keys, kvm) = {
+        let mut capture = CAPTURE.lock().unwrap();
+        let capture = capture.get_or_insert_with(Capture::default);
+        update(capture);
+        (capture.session_keys, capture.has_edge())
+    };
+    #[cfg(target_os = "windows")]
+    crate::windows_hooks::listen(session_keys || kvm, kvm);
+    #[cfg(not(target_os = "windows"))]
+    let _ = (session_keys, kvm);
+}
+
+/// `direction` 쪽 화면 끝을 상대 기기와 잇는다. 없으면 KVM을 끈다.
+pub fn connect_edge(direction: Option<&str>) {
+    change(|capture| capture.set_edge(direction.map(Edge::parse)));
+}
+
+/// 원격 제어 창이 Windows 키나 Alt+Tab을 받게 한다.
+pub fn capture_session_keys(enabled: bool) {
+    change(|capture| capture.set_session_keys(enabled));
+}
+
+/// 제어를 이 PC로 되돌린다. `ratio`는 상대 화면에서 나온 위치다.
+pub fn release_control(ratio: Option<(f64, f64)>) {
+    let bounds = get_virtual_screen_bounds();
+    let home = CAPTURE.lock().unwrap().as_mut().and_then(|capture| capture.leave(ratio, &bounds));
+    if let Some((x, y)) = home {
+        set_os_cursor_pos(x, y);
+    }
+}
+
+/// 상대의 커서가 이 기기로 들어왔다. 커서를 둘 위치를 돌려준다.
+pub fn pointer_enter(direction: &str, ratio: (f64, f64)) -> (f64, f64) {
+    let pointer = RemotePointer::enter(Edge::parse(direction), ratio, get_virtual_screen_bounds());
+    let position = pointer.position();
+    *POINTER.lock().unwrap() = Some(pointer);
+    position
+}
+
+pub fn pointer_move(dx: f64, dy: f64, dragging: bool) -> Option<Step> {
+    let mut pointer = POINTER.lock().unwrap();
+    let step = pointer.as_mut()?.moved(dx, dy, dragging);
+    if matches!(step, Step::Left(..)) {
+        *pointer = None;
+    }
+    Some(step)
 }

@@ -107,6 +107,7 @@ fn str_to_key(key_str: &str) -> Option<Key> {
         "-" | "minus" | "numpadsubtract" | "_" => Some(Key::Minus),
         "=" | "equal" | "numpadadd" | "+" => Some(Key::Equal),
         "/" | "slash" | "numpaddivide" | "?" => Some(Key::Slash),
+        "*" | "numpadmultiply" => Some(Key::KpMultiply),
         "\\" | "backslash" | "|" => Some(Key::BackSlash),
         ";" | "semicolon" | ":" => Some(Key::SemiColon),
         "'" | "quote" | "\"" => Some(Key::Quote),
@@ -225,29 +226,6 @@ fn get_device_name() -> String {
     "Desktop PC".to_string()
 }
 
-#[derive(serde::Serialize)]
-struct MonitorInfo {
-    index: usize,
-    name: String,
-    width: u32,
-    height: u32,
-    is_primary: bool,
-}
-
-#[command]
-fn get_monitors() -> Vec<MonitorInfo> {
-    let screens = Screen::all().unwrap_or_default();
-    screens.iter().enumerate().map(|(idx, s)| {
-        MonitorInfo {
-            index: idx,
-            name: format!("Display {}", idx + 1),
-            width: s.display_info.width,
-            height: s.display_info.height,
-            is_primary: s.display_info.is_primary,
-        }
-    }).collect()
-}
-
 /// 화면 비율 좌표(0~1)를 전체 데스크톱 좌표로 바꾼다.
 fn desktop_position(x: f64, y: f64, monitor_index: usize) -> Option<(f64, f64)> {
     let screens = Screen::all().unwrap_or_default();
@@ -356,44 +334,6 @@ fn remote_keyboard_event(state: String, key: String, code: Option<String>, #[all
             }
             return;
         }
-
-        // 🍎 macOS 호스트 키 매핑:
-        // Windows 게스트에서 연결할 때, Windows의 Ctrl(Ctrl+C, Ctrl+V, Ctrl+A, Ctrl+Z, Ctrl+S 등)은
-        // macOS의 Command(⌘, MetaLeft) 키로 매핑되어야 시스템 및 앱의 단축키가 원활히 작동합니다.
-        let is_mac_guest = client_os.as_deref().map(|os| os.to_lowercase() == "macos").unwrap_or(false);
-        if !is_mac_guest {
-            let is_ctrl = key_lower == "control"
-                || key_lower == "ctrl"
-                || code_lower == "controlleft"
-                || code_lower == "controlright";
-
-            let is_win_meta = key_lower == "meta"
-                || key_lower == "win"
-                || key_lower == "windows"
-                || code_lower == "metaleft"
-                || code_lower == "metaright";
-
-            if is_ctrl {
-                let event = match state.as_str() {
-                    "down" => EventType::KeyPress(Key::MetaLeft),
-                    "up" => EventType::KeyRelease(Key::MetaLeft),
-                    _ => return,
-                };
-                let _ = simulate(&event);
-                return;
-            }
-
-            if is_win_meta {
-                // Windows 키는 macOS의 Control 키로 매핑하여 터미널 인터럽트(^C)나 Control 단축키로 사용
-                let event = match state.as_str() {
-                    "down" => EventType::KeyPress(Key::ControlLeft),
-                    "up" => EventType::KeyRelease(Key::ControlLeft),
-                    _ => return,
-                };
-                let _ = simulate(&event);
-                return;
-            }
-        }
     }
 
     #[cfg(target_os = "windows")]
@@ -412,14 +352,35 @@ fn remote_keyboard_event(state: String, key: String, code: Option<String>, #[all
         str_to_key(&key)
     });
 
-    if let Some(k) = rdev_key {
-        let event = match state.as_str() {
-            "down" => EventType::KeyPress(k),
-            "up" => EventType::KeyRelease(k),
-            _ => return,
-        };
-        let _ = simulate(&event);
+    let pressed = match state.as_str() {
+        "down" => true,
+        "up" => false,
+        _ => return,
+    };
+    if let Some(key) = rdev_key {
+        #[cfg(target_os = "macos")]
+        if client_os.as_deref() != Some("macos") {
+            for (key, pressed) in MAC_SHORTCUTS.lock().unwrap().translate(key, pressed) {
+                press_key(key, pressed);
+            }
+            return;
+        }
+        press_key(key, pressed);
     }
+}
+
+#[cfg(target_os = "macos")]
+static MAC_SHORTCUTS: std::sync::Mutex<mac_shortcuts::MacShortcuts> =
+    std::sync::Mutex::new(mac_shortcuts::MacShortcuts::new());
+
+fn press_key(key: Key, pressed: bool) {
+    #[cfg(target_os = "windows")]
+    if windows_hooks::send_extended_key(key, pressed) {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    let key = mac_shortcuts::native(key);
+    let _ = simulate(&if pressed { EventType::KeyPress(key) } else { EventType::KeyRelease(key) });
 }
 
 #[command]
@@ -434,6 +395,8 @@ fn remote_shortcut(keys: Vec<String>) {
                     Some(Key::MetaLeft)
                 } else if lower == "meta" || lower == "win" || lower == "windows" {
                     Some(Key::ControlLeft)
+                } else if lower == "alt" && keys.iter().any(|key| key.eq_ignore_ascii_case("tab")) {
+                    Some(Key::MetaLeft) // 앱 전환
                 } else {
                     str_to_key(k_str)
                 }
@@ -445,14 +408,14 @@ fn remote_shortcut(keys: Vec<String>) {
         };
 
         if let Some(k) = k_opt {
-            let _ = simulate(&EventType::KeyPress(k));
+            press_key(k, true);
             pressed.push(k);
             thread::sleep(Duration::from_millis(20));
         }
     }
     thread::sleep(Duration::from_millis(50));
     for k in pressed.into_iter().rev() {
-        let _ = simulate(&EventType::KeyRelease(k));
+        press_key(k, false);
         thread::sleep(Duration::from_millis(20));
     }
 }
@@ -1100,13 +1063,18 @@ mod address_relay;
 mod capture;
 #[cfg(any(target_os = "macos", test))]
 mod click_count;
+mod input_capture;
 mod kvm_manager;
 #[cfg(target_os = "macos")]
 mod mac_addresses;
 #[cfg(target_os = "macos")]
 mod mac_mouse;
+#[cfg(any(target_os = "macos", test))]
+mod mac_shortcuts;
 mod power_manager;
 mod tray_manager;
+#[cfg(target_os = "windows")]
+mod windows_hooks;
 
 #[command]
 fn prevent_system_sleep(enabled: bool) {
@@ -1119,35 +1087,42 @@ fn wake_remote_display() {
 }
 
 #[command]
-fn enable_kvm_mode(enabled: bool, direction: String, screen_width: usize, screen_height: usize) {
-    let guard = kvm_manager::KVM_STATE.lock().unwrap();
-    if let Some(ref state) = *guard {
-        state.is_enabled.store(enabled, std::sync::atomic::Ordering::SeqCst);
-        if !enabled {
-            state.is_controlling_remote.store(false, std::sync::atomic::Ordering::SeqCst);
+fn enable_kvm_mode(enabled: bool, direction: String) {
+    kvm_manager::connect_edge(enabled.then_some(direction.as_str()));
+}
+
+#[command]
+fn release_kvm_control(x: Option<f64>, y: Option<f64>) {
+    kvm_manager::release_control(x.zip(y));
+}
+
+#[command]
+fn capture_session_keys(enabled: bool) {
+    kvm_manager::capture_session_keys(enabled);
+}
+
+fn place_kvm_pointer(x: f64, y: f64) {
+    #[cfg(target_os = "macos")]
+    mac_mouse::move_to(x, y); // 버튼을 누른 채 움직이면 끌기가 되어야 한다
+    #[cfg(not(target_os = "macos"))]
+    kvm_manager::set_os_cursor_pos(x, y);
+}
+
+#[command]
+fn kvm_pointer_enter(direction: String, x: f64, y: f64) {
+    let (x, y) = kvm_manager::pointer_enter(&direction, (x, y));
+    place_kvm_pointer(x, y);
+}
+
+/// 커서가 들어온 쪽 끝을 넘어 돌아갔으면 나간 위치를 돌려준다.
+#[command]
+fn kvm_pointer_move(dx: f64, dy: f64, dragging: bool) -> Option<(f64, f64)> {
+    match kvm_manager::pointer_move(dx, dy, dragging)? {
+        input_capture::Step::At(x, y) => {
+            place_kvm_pointer(x, y);
+            None
         }
-        *state.direction.lock().unwrap() = direction;
-        state.screen_width.store(screen_width, std::sync::atomic::Ordering::SeqCst);
-        state.screen_height.store(screen_height, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-#[command]
-fn release_kvm_control() {
-    kvm_manager::release_control();
-}
-
-#[command]
-fn remote_mouse_move_relative(dx: f64, dy: f64) {
-    if let Some((cur_x, cur_y)) = kvm_manager::get_os_cursor_pos() {
-        let (sw, sh) = kvm_manager::get_os_screen_size();
-        let new_x = (cur_x + dx).clamp(0.0, sw);
-        let new_y = (cur_y + dy).clamp(0.0, sh);
-        kvm_manager::set_os_cursor_pos(new_x, new_y);
-        #[cfg(target_os = "macos")]
-        mac_mouse::move_to(new_x, new_y); // 버튼을 누른 채 움직이면 끌기가 되어야 한다
-        #[cfg(not(target_os = "macos"))]
-        let _ = simulate(&EventType::MouseMove { x: new_x, y: new_y });
+        input_capture::Step::Left(x, y) => Some((x, y)),
     }
 }
 
@@ -1212,7 +1187,6 @@ fn main() {
             get_machine_id,
             get_device_name,
             relay_from_other_networks,
-            get_monitors,
             remote_mouse_move, 
             remote_mouse_click,
             remote_keyboard_event,
@@ -1236,7 +1210,9 @@ fn main() {
             open_external_url,
             enable_kvm_mode,
             release_kvm_control,
-            remote_mouse_move_relative,
+            capture_session_keys,
+            kvm_pointer_enter,
+            kvm_pointer_move,
             remote_mouse_wheel,
             test_server_connectivity,
             open_new_window,

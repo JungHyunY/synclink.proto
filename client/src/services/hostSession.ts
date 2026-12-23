@@ -51,7 +51,7 @@ export class HostSession {
     this.newest = id;
     this.turns.join(id);
 
-    this.listenFlow(guest, peer.createDataChannel("synclink-flow", { ordered: false, maxRetransmits: 0 }));
+    this.listenFlow(guest, peer.createDataChannel("synclink-flow", { ordered: true }));
     this.listenControl(guest, peer.createDataChannel("synclink-control", { ordered: true }));
     peer.ondatachannel = ({ channel }) => {
       if (channel.label === "synclink-flow") this.listenFlow(guest, channel);
