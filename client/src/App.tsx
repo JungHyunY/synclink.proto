@@ -62,6 +62,7 @@ import { TabItem, LayoutMode, ActivePane, RemoteSession, PendingNewSession } fro
 import { startSecondarySession } from "./services/secondarySession";
 import { DEFAULT_PIN, generatePin } from "./services/pin";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./services/reconnector";
+import { drawScreenFrames } from "./services/screenFrames";
 
 const DEFAULT_SERVER_URL = "";
 const ICE_SERVERS = {
@@ -2045,37 +2046,13 @@ function App() {
     }
   }, [isMainWindow, autoHostStandby, isServerConnected, myDeviceId, myPin, myDeviceName]);
 
-  // Video Frame Listener from Rust (Always active to eliminate 0-frame delay on guest connect)
+  // 캡처한 화면을 캔버스에 그린다. 캔버스의 captureStream이 게스트에게 간다.
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let isMounted = true;
-    const startListening = async () => {
-      try {
-        unlisten = await listen<string>("video-frame", (event) => {
-          if (!isMounted) return;
-          const canvas = captureCanvasRef.current;
-          if (!canvas) return;
-          const ctx = canvas.getContext("2d");
-          if (!ctx) return;
-          const img = new Image();
-          img.onload = () => {
-            if (!isMounted) return;
-            if (canvas.width !== img.width) canvas.width = img.width;
-            if (canvas.height !== img.height) canvas.height = img.height;
-            ctx.drawImage(img, 0, 0);
-          };
-          img.src = `data:image/jpeg;base64,${event.payload}`;
-        });
-      } catch (e) {
-        console.error("Failed to setup video-frame listener:", e);
-      }
-    };
-    startListening();
-    return () => {
-      isMounted = false;
-      if (unlisten) unlisten();
-    };
-  }, []);
+    if (!isMainWindow || !isHostingActive || !captureCanvasRef.current) return;
+    const stop = new AbortController();
+    drawScreenFrames(captureCanvasRef.current, stop.signal);
+    return () => stop.abort();
+  }, [isMainWindow, isHostingActive]);
 
   // Periodic Clipboard Sync (Both Host and Guest via WebRTC DataChannel & Socket)
   useEffect(() => {

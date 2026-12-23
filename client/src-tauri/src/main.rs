@@ -1,13 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use rdev::{simulate, Button, EventType, Key};
-use tauri::{command, Emitter, Window, AppHandle, Manager, WebviewWindowBuilder, WebviewUrl};
+use tauri::{command, Window, AppHandle, Manager, WebviewWindowBuilder, WebviewUrl};
 use screenshots::Screen; 
-use std::io::Cursor;
-use base64::{engine::general_purpose, Engine as _};
 use std::thread;
 use std::time::Duration;
-use image::ColorType;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -15,6 +12,8 @@ use std::hash::{Hash, Hasher};
 static CAPTURE_SESSION_ID: AtomicUsize = AtomicUsize::new(0);
 static CAPTURE_FPS: AtomicUsize = AtomicUsize::new(30);
 static CAPTURE_QUALITY: AtomicUsize = AtomicUsize::new(50);
+/// 화질이 이 값 이상이면 1080p, 아니면 720p로 보낸다.
+const FULL_HD_QUALITY: usize = 80;
 
 // --- 키보드 매핑 ---
 fn str_to_key(key_str: &str) -> Option<Key> {
@@ -473,7 +472,7 @@ fn update_capture_settings(fps: Option<u32>, quality: Option<u8>) {
 }
 
 #[command]
-async fn start_screen_capture(window: Window, monitor_index: usize, fps: Option<u32>, quality: Option<u8>) {
+async fn start_screen_capture(monitor_index: usize, fps: Option<u32>, quality: Option<u8>) {
     if let Some(f) = fps {
         CAPTURE_FPS.store(f.clamp(10, 60) as usize, Ordering::Relaxed);
     }
@@ -487,79 +486,15 @@ async fn start_screen_capture(window: Window, monitor_index: usize, fps: Option<
     println!("📸 Starting capture for Monitor {} (Session {}, {} FPS, {}% Quality)", monitor_index, my_session_id, initial_fps, initial_quality);
 
     thread::spawn(move || {
-        let mut last_frame_buffer: Vec<u8> = Vec::new();
-        let mut static_frame_count: u32 = 0;
-
-        loop {
-            let current_global_id = CAPTURE_SESSION_ID.load(Ordering::SeqCst);
-            if current_global_id != my_session_id {
-                println!("🛑 Capture Thread {} stopping...", my_session_id);
-                break;
-            }
-
-            let start_time = std::time::Instant::now();
-            let screens = Screen::all().unwrap_or_default();
-            let screen = screens.get(monitor_index).or(screens.first());
-
-            if let Some(screen) = screen {
-                match screen.capture() {
-                    Ok(image) => {
-                        let width = image.width();
-                        let height = image.height();
-                        let raw_data = image.as_raw();
-
-                        let current_fps = CAPTURE_FPS.load(Ordering::Relaxed).max(10);
-
-                        // 정지 화면 감지 (Zero-Cost Idle Optimization)
-                        let is_identical = !last_frame_buffer.is_empty()
-                            && last_frame_buffer.len() == raw_data.len()
-                            && last_frame_buffer.as_slice() == raw_data;
-
-                        if is_identical {
-                            static_frame_count += 1;
-                            // 화면 변화가 없을 때는 불필요한 소프트웨어 JPEG 인코딩 및 IPC 전송을 생략하고,
-                            // WebRTC 활성 유지용 하트비트 프레임만 약 2초마다 1회 전송하여 유휴 CPU 점유율을 대폭 절감
-                            let heartbeat_interval = (current_fps * 2) as u32;
-                            if static_frame_count < heartbeat_interval {
-                                let frame_target_duration = Duration::from_millis((1000 / current_fps) as u64);
-                                let elapsed = start_time.elapsed();
-                                if elapsed < frame_target_duration {
-                                    thread::sleep(frame_target_duration - elapsed);
-                                }
-                                continue;
-                            }
-                            static_frame_count = 0;
-                        } else {
-                            static_frame_count = 0;
-                            last_frame_buffer.clear();
-                            last_frame_buffer.extend_from_slice(raw_data);
-                        }
-
-                        let quality = CAPTURE_QUALITY.load(Ordering::Relaxed) as u8;
-                        let mut buffer = Cursor::new(Vec::new());
-                        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buffer, quality);
-                        
-                        match encoder.encode(raw_data, width, height, ColorType::Rgba8) {
-                            Ok(_) => {
-                                let b64 = general_purpose::STANDARD.encode(buffer.get_ref());
-                                if let Err(_) = window.emit("video-frame", b64) {
-                                    break;
-                                }
-                            },
-                            Err(e) => println!("Encoding error: {}", e),
-                        }
-                    },
-                    Err(e) => println!("Capture error: {}", e),
-                }
-            }
-
-            let current_fps = CAPTURE_FPS.load(Ordering::Relaxed).max(10);
-            let frame_target_duration = Duration::from_millis((1000 / current_fps) as u64);
-            let elapsed = start_time.elapsed();
-            if elapsed < frame_target_duration {
-                thread::sleep(frame_target_duration - elapsed);
-            }
-        }
+        capture::run(
+            monitor_index,
+            || capture::Settings {
+                max_width: if CAPTURE_QUALITY.load(Ordering::Relaxed) >= FULL_HD_QUALITY { 1920 } else { 1280 },
+                fps: CAPTURE_FPS.load(Ordering::Relaxed) as u32,
+            },
+            || CAPTURE_SESSION_ID.load(Ordering::SeqCst) == my_session_id,
+        );
+        println!("🛑 Capture Thread {} stopping...", my_session_id);
     });
 }
 
@@ -1110,6 +1045,7 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[cfg(any(target_os = "macos", test))]
+mod capture;
 mod click_count;
 mod kvm_manager;
 #[cfg(target_os = "macos")]
@@ -1200,6 +1136,9 @@ mod tests {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .register_asynchronous_uri_scheme_protocol(capture::SCHEME, |_, _, responder| {
+            thread::spawn(move || responder.respond(capture::next_frame_response()));
+        })
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             kvm_manager::init_kvm(app.handle().clone());
