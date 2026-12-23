@@ -17,6 +17,7 @@ export interface RemoteSession {
   quality: number;
   monitor: number;
   isBlackScreen: boolean;
+  viewOnly: boolean;
   guestCursor: { x: number; y: number; visible: boolean; clicking: boolean };
   createdAt: number;
 }

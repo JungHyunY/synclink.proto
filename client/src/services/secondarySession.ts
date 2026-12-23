@@ -21,6 +21,7 @@ export function startSecondarySession({
   onStatusChange,
   onClose,
   onPing,
+  onViewOnly,
 }: {
   sessionId?: string;
   serverUrl: string;
@@ -31,6 +32,7 @@ export function startSecondarySession({
   onStatusChange: (status: string) => void;
   onClose: () => void;
   onPing: (ms: number) => void;
+  onViewOnly: (viewOnly: boolean) => void;
 }): {
   sessionId: string;
   getSession: () => RemoteSession;
@@ -60,6 +62,7 @@ export function startSecondarySession({
     quality: 65,
     monitor: 0,
     isBlackScreen: false,
+    viewOnly: false,
     guestCursor: { x: 0, y: 0, visible: false, clicking: false },
     createdAt: Date.now(),
   };
@@ -88,8 +91,12 @@ export function startSecondarySession({
     socket?.emit("auth-connect", { roomId: sessionObj.roomId, password: targetPin, mode });
   };
 
+  let rejoinAsViewer = false;
   const reconnector = new Reconnector({
-    onWaiting: (attempt) => setStatus(`재연결 중 (${attempt}/${RECONNECT_DELAYS_MS.length})`),
+    onWaiting: (attempt) => {
+      rejoinAsViewer = sessionObj.viewOnly;
+      setStatus(`재연결 중 (${attempt}/${RECONNECT_DELAYS_MS.length})`);
+    },
     connect: () => {
       peer?.close();
       peer = null;
@@ -100,7 +107,16 @@ export function startSecondarySession({
   reconnector.start();
 
   const onHostMessage = (message: MessageEvent) => {
-    if (JSON.parse(message.data).type === "session-replaced") close(); // 다른 사용자가 이 기기에 접속했다
+    const payload = JSON.parse(message.data);
+    if (payload.type === "session-replaced") close(); // 한 번에 한 명만 받는 예전 버전의 호스트가 보낸다
+    if (payload.type !== "control-state") return;
+    if (payload.controlling && rejoinAsViewer) {
+      rejoinAsViewer = false;
+      sendControl({ type: "release-control" });
+      return;
+    }
+    sessionObj.viewOnly = !payload.controlling;
+    onViewOnly(sessionObj.viewOnly);
   };
 
   const createPeer = (hostTargetId: string) => {

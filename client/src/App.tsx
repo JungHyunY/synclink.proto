@@ -58,8 +58,10 @@ import { SessionTabBar } from "./components/SessionTabBar";
 import { RemoteViewport } from "./components/RemoteViewport";
 import { NewSessionTab } from "./components/NewSessionTab";
 import { GuideModal } from "./components/GuideModal";
+import { ViewOnlyNotice } from "./components/ViewOnlyNotice";
 import { TabItem, LayoutMode, ActivePane, RemoteSession, PendingNewSession } from "./types/session";
 import { startSecondarySession } from "./services/secondarySession";
+import { Guest, HostSession, HostSessionHandlers } from "./services/hostSession";
 import { DEFAULT_PIN, generatePin } from "./services/pin";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./services/reconnector";
 import { drawScreenFrames } from "./services/screenFrames";
@@ -96,8 +98,7 @@ const openExternalLink = async (url: string) => {
   }
 };
 
-/** 호스트가 연결이 끊긴 게스트를 기다리는 시간. */
-const GUEST_RETURN_MS = 10_000;
+
 
 function normalizeServerUrl(rawUrl: string): string {
   let trimmed = rawUrl.trim();
@@ -315,6 +316,10 @@ function App() {
   // Active Session State
   const [isConnected, setIsConnected] = useState(false);
   const [isHostMode, setIsHostMode] = useState(false);
+  const [guestCount, setGuestCount] = useState(0);
+  const [isViewOnly, setIsViewOnly] = useState(false);
+  const isViewOnlyRef = useRef(false);
+  const rejoinAsViewerRef = useRef(false);
   const [sessionRoomId, setSessionRoomId] = useState("");
   const [sessionDeviceName, setSessionDeviceName] = useState("");
   const [status, setStatus] = useState("Ready");
@@ -348,6 +353,7 @@ function App() {
   reconnectorRef.current ??= new Reconnector({
     onWaiting: (attempt, delayMs) => {
       setStatus("Reconnecting");
+      rejoinAsViewerRef.current = isViewOnlyRef.current;
       setReconnectNotice(`연결이 끊겨 ${delayMs / 1000}초 후 다시 연결합니다 (${attempt}/${RECONNECT_DELAYS_MS.length})`);
     },
     connect: () => {
@@ -1008,8 +1014,11 @@ function App() {
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const captureCanvasRef = useRef<HTMLCanvasElement>(null);
   const isHostRef = useRef(false);
-  const connectedGuestIdRef = useRef<string | null>(null);
-  const guestLostTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const controllerRef = useRef<Guest | null>(null);
+  const captureStreamRef = useRef<MediaStream | null>(null);
+  const hostHandlersRef = useRef<HostSessionHandlers>(null!);
+  const hostSessionRef = useRef<HostSession>(null!);
+  hostSessionRef.current ??= new HostSession(() => hostHandlersRef.current);
   const heldInputsRef = useRef(new Map<string, any>());
   const isScreenCapturingRef = useRef(false);
   const autoHostStandbyRef = useRef(autoHostStandby);
@@ -1257,18 +1266,9 @@ function App() {
     }
   };
 
-  // Handle Guest Disconnection (For Host: release capture and maintain standby)
-  const handleHostGuestDisconnected = async () => {
-    console.log("👋 Guest disconnected (cleaning up WebRTC & screen capture)");
-    clearTimeout(guestLostTimerRef.current);
+  // 마지막 게스트가 나가면 캡처를 멈추고 대기로 돌아간다.
+  const handleLastGuestLeft = async () => {
     releaseHeldInputs();
-    connectedGuestIdRef.current = null;
-    peerRef.current?.close();
-    peerRef.current = null;
-    controlChannelRef.current?.close();
-    controlChannelRef.current = null;
-    flowChannelRef.current?.close();
-    flowChannelRef.current = null;
     setIsConnected(false);
     setIsPrivacyCover(false);
     invoke("set_privacy_mode", { enabled: false }).catch(() => {});
@@ -1292,7 +1292,34 @@ function App() {
     }
   };
 
-  // 게스트가 키나 버튼을 누른 채 끊기면 이 PC에 계속 눌린 상태로 남으므로 모두 뗀다.
+  hostHandlersRef.current = {
+    iceServers: ICE_SERVERS,
+    signal: (event, payload) => socketRef.current?.emit(event, { ...payload, caller: socketRef.current.id }),
+    screen: () => (captureStreamRef.current ??= captureCanvasRef.current?.captureStream() ?? null),
+    onControl: (payload) => handleControlMessage(payload),
+    onFlow: (payload) => handleRemoteFlowMessage(payload),
+    onController: (controller) => handleControllerChange(controller),
+    onGuests: setGuestCount,
+    onConnected: () => {
+      setStatus("Session Active");
+      setIsConnected(true);
+    },
+    onEmpty: () => handleLastGuestLeft(),
+  };
+
+  const handleControllerChange = (controller: Guest | null) => {
+    controlChannelRef.current = controller?.control ?? null;
+    flowChannelRef.current = controller?.flow ?? null;
+    if (controllerRef.current === controller) return;
+    controllerRef.current = controller;
+    releaseHeldInputs();
+    if (controller) {
+      setFlowMode(controller.mode);
+      flowModeRef.current = controller.mode;
+    }
+  };
+
+  // 게스트가 키나 버튼을 누른 채 끊기거나 제어권을 넘기면 이 PC에 계속 눌린 상태로 남으므로 모두 뗀다.
   const releaseHeldInputs = () => {
     const releases = [...heldInputsRef.current.values()];
     heldInputsRef.current.clear();
@@ -1422,32 +1449,51 @@ function App() {
     channel.onerror = (err) => {
       console.error("Control DataChannel error:", err);
     };
-    channel.onmessage = async (event) => {
-      try {
-        const payload = JSON.parse(event.data);
-        if (payload.type === "clipboard-sync") {
-          if (payload.text && payload.text !== lastClipboardTextRef.current) {
-            lastClipboardTextRef.current = payload.text;
-            try {
-              await invoke("set_clipboard_text", { text: payload.text });
-              console.log("📋 Clipboard synced via DataChannel successfully");
-            } catch (err) {
-              console.error("Failed to set clipboard via DataChannel:", err);
-            }
+    channel.onmessage = (event) => handleControlMessage(JSON.parse(event.data));
+  };
+
+  const handleControlMessage = async (payload: any) => {
+    try {
+      if (payload.type === "clipboard-sync") {
+        if (payload.text && payload.text !== lastClipboardTextRef.current) {
+          lastClipboardTextRef.current = payload.text;
+          try {
+            await invoke("set_clipboard_text", { text: payload.text });
+            console.log("📋 Clipboard synced via DataChannel successfully");
+          } catch (err) {
+            console.error("Failed to set clipboard via DataChannel:", err);
           }
-          return;
         }
-        if (payload.type === "session-replaced") {
-          if (isHostRef.current) return;
-          endSession();
-          showDialog({ type: "info", title: "연결 종료", message: "다른 사용자가 이 기기에 접속하여 연결이 종료되었습니다." });
-          return;
-        }
-        executeControlEvent(payload);
-      } catch (err) {
-        console.error("Control channel message parse error:", err);
+        return;
       }
-    };
+      if (payload.type === "control-state") {
+        handleControlState(payload.controlling);
+        return;
+      }
+      if (payload.type === "session-replaced") {
+        // 한 번에 한 명만 받는 예전 버전의 호스트가 보낸다.
+        if (isHostRef.current) return;
+        endSession();
+        showDialog({ type: "info", title: "연결 종료", message: "다른 사용자가 이 기기에 접속하여 연결이 종료되었습니다." });
+        return;
+      }
+      executeControlEvent(payload);
+    } catch (err) {
+      console.error("Control channel message error:", err);
+    }
+  };
+
+  /** 호스트가 이 게스트에게 제어권이 있는지 알려 왔다. */
+  const handleControlState = (controlling: boolean) => {
+    if (isHostRef.current) return;
+    if (controlling && rejoinAsViewerRef.current) {
+      // 보기만 하다가 끊겼다 돌아왔으면, 새로 접속하며 받은 제어권을 돌려준다.
+      rejoinAsViewerRef.current = false;
+      sendControlEvent({ type: "release-control" });
+      return;
+    }
+    isViewOnlyRef.current = !controlling;
+    setIsViewOnly(!controlling);
   };
 
   // Setup WebRTC Flow DataChannel
@@ -1509,7 +1555,7 @@ function App() {
     }
   };
 
-  // WebRTC Peer Connection Factory
+  // WebRTC Peer Connection Factory (게스트 쪽. 호스트 쪽은 services/hostSession.ts)
   const createPeerConnection = (targetId: string) => {
     const peer = new RTCPeerConnection(ICE_SERVERS);
 
@@ -1567,19 +1613,12 @@ function App() {
       if (peerRef.current !== peer) return; // 이미 새 연결로 바뀐 뒤 늦게 온 이벤트
       console.log("📡 WebRTC Connection State:", peer.connectionState);
       if (peer.connectionState === "connected") {
-        clearTimeout(guestLostTimerRef.current);
         setStatus("Connected");
         setIsConnected(true);
         reconnectorRef.current.connected();
         setReconnectNotice(null);
-      } else if (!isHostRef.current) {
-        if (peer.connectionState === "disconnected" || peer.connectionState === "failed") reconnectorRef.current.lost();
-      } else if (peer.connectionState === "disconnected") {
-        // 잠깐 끊긴 것일 수 있으므로 게스트가 돌아올 시간을 준다.
-        clearTimeout(guestLostTimerRef.current);
-        guestLostTimerRef.current = setTimeout(handleHostGuestDisconnected, GUEST_RETURN_MS);
-      } else if (peer.connectionState === "failed") {
-        handleHostGuestDisconnected();
+      } else if (peer.connectionState === "disconnected" || peer.connectionState === "failed") {
+        reconnectorRef.current.lost();
       }
     };
     return peer;
@@ -1787,6 +1826,7 @@ function App() {
         }
         setIsConnected(true);
         setIsHostMode(false);
+        hostSessionRef.current.closeAll(); // 다른 PC를 제어하는 동안에는 이 PC의 게스트를 받지 않는다
         isHostRef.current = false;
         setStatus("Connecting WebRTC...");
         setActiveSessionTabId("session_primary");
@@ -1829,70 +1869,28 @@ function App() {
     socket.on("user-connected", async (payload: any) => {
       if (!isHostRef.current) return;
       const guestId = typeof payload === "string" ? payload : payload.guestId;
-      const previousPeer = peerRef.current;
-      const previousChannel = controlChannelRef.current;
-      if (previousPeer && previousChannel?.readyState === "open" && connectedGuestIdRef.current !== guestId) {
-        // 먼저 접속한 게스트가 자동으로 다시 연결해 서로 끊는 일이 없도록 이유를 알린 뒤 닫는다.
-        previousChannel.send(JSON.stringify({ type: "session-replaced" }));
-        setTimeout(() => previousPeer.close(), 500);
-      } else {
-        previousPeer?.close();
-      }
-      clearTimeout(guestLostTimerRef.current);
-      releaseHeldInputs();
-      connectedGuestIdRef.current = guestId;
       const requestedMode = (typeof payload === "object" && payload.mode) ? payload.mode : flowModeRef.current;
-      setFlowMode(requestedMode);
-      flowModeRef.current = requestedMode;
       console.log(`🔌 Guest (${guestId}) connected. Starting session in mode:`, requestedMode);
       setStatus(`Guest connected. Negotiating (${requestedMode} mode)...`);
 
       // Automatically wake display and dismiss lock screensaver for incoming guest
       invoke("wake_remote_display").catch(() => {});
 
+      hostSessionRef.current.join(guestId, requestedMode).catch((err) => console.error("Offer error:", err));
+
       // Start screen capture on demand only if NOT in Flow mode!
       if (requestedMode !== "flow" && !isScreenCapturingRef.current) {
-        if (captureCanvasRef.current) {
-          captureCanvasRef.current.width = 1920;
-          captureCanvasRef.current.height = 1080;
-        }
+        isScreenCapturingRef.current = true;
+        setIsHostingActive(true);
         try {
           await invoke("start_screen_capture", {
             monitorIndex: hostMonitorIndex,
             fps: hostFps,
             quality: hostQuality,
           });
-          isScreenCapturingRef.current = true;
-          setIsHostingActive(true);
         } catch (err) {
           console.error("Screen capture start error on guest connect:", err);
         }
-      }
-
-      const peer = createPeerConnection(guestId);
-      if (requestedMode !== "flow" && captureCanvasRef.current) {
-        const canvas = captureCanvasRef.current;
-        // 초기 프레임을 칠해 WebKit/Safari의 captureStream이 첫 프레임을 즉시 인코딩하도록 보장
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.fillStyle = "#0f172a";
-          ctx.fillRect(0, 0, canvas.width || 1920, canvas.height || 1080);
-        }
-        const stream = (canvas as any).captureStream(hostFps);
-        stream.getTracks().forEach((track: any) => peer.addTrack(track, stream));
-      }
-      peerRef.current = peer;
-
-      try {
-        const offer = await peer.createOffer();
-        const prioritizedOffer = {
-          type: offer.type,
-          sdp: preferH264(offer.sdp || ""),
-        } as RTCSessionDescriptionInit;
-        await peer.setLocalDescription(prioritizedOffer);
-        socket.emit("offer", { target: guestId, caller: socket.id, sdp: prioritizedOffer, mode: requestedMode });
-      } catch (e) {
-        console.error("Offer error:", e);
       }
     });
 
@@ -1924,20 +1922,15 @@ function App() {
       }
     });
 
-    socket.on("answer", async (payload) => {
-      if (peerRef.current) {
-        const remoteAnswer = {
-          type: payload.sdp.type,
-          sdp: preferH264(payload.sdp.sdp || ""),
-        } as RTCSessionDescriptionInit;
-        await peerRef.current.setRemoteDescription(remoteAnswer);
-        processCandidateQueue(peerRef.current);
-        setStatus("Session Active");
-        setIsConnected(true);
-      }
+    socket.on("answer", (payload) => {
+      hostSessionRef.current.answer(payload.from, payload.sdp).catch((err) => console.error("Answer error:", err));
     });
 
     socket.on("ice-candidate", async (payload) => {
+      if (isHostRef.current) {
+        hostSessionRef.current.candidate(payload.from, payload.candidate).catch((err) => console.error(err));
+        return;
+      }
       const peer = peerRef.current;
       if (peer && peer.remoteDescription) {
         await peer.addIceCandidate(payload.candidate).catch((e) => console.error(e));
@@ -1947,10 +1940,13 @@ function App() {
     });
 
     // 🎮 Control Events (WebSocket Fallback Handler)
-    socket.on("control-event", executeControlEvent);
+    socket.on("control-event", (payload) => {
+      if (isHostRef.current) hostSessionRef.current.receive(payload.from, payload);
+    });
 
     // 📋 Clipboard Sync Event
-    socket.on("clipboard-sync", async (payload: { text: string }) => {
+    socket.on("clipboard-sync", async (payload: { text: string; from?: string }) => {
+      if (isHostRef.current ? !hostSessionRef.current.isController(payload.from) : isViewOnlyRef.current) return;
       if (payload.text && payload.text !== lastClipboardTextRef.current) {
         lastClipboardTextRef.current = payload.text;
         try {
@@ -1963,8 +1959,8 @@ function App() {
     });
 
     // ⚡ Quality & FPS Change Event
-    socket.on("quality-change", (payload: { fps?: number; quality?: number }) => {
-      if (isHostRef.current) applyCaptureSettings(payload);
+    socket.on("quality-change", (payload: { fps?: number; quality?: number; from?: string }) => {
+      if (isHostRef.current && hostSessionRef.current.isController(payload.from)) applyCaptureSettings(payload);
     });
 
     // Host Offline Notification
@@ -1978,13 +1974,7 @@ function App() {
     // Guest Disconnected Notification (Host receives this)
     socket.on("guest-disconnected", (payload: any) => {
       if (!isHostRef.current) return;
-      const disconnectedGuestId = typeof payload === "string" ? payload : payload?.guestId;
-      if (disconnectedGuestId && connectedGuestIdRef.current && disconnectedGuestId !== connectedGuestIdRef.current) {
-        console.log(`ℹ️ Ignoring guest-disconnected from non-active guest: ${disconnectedGuestId} (Active: ${connectedGuestIdRef.current})`);
-        return;
-      }
-      connectedGuestIdRef.current = null;
-      handleHostGuestDisconnected();
+      hostSessionRef.current.leave(typeof payload === "string" ? payload : payload?.guestId);
     });
 
     return () => {
@@ -2021,7 +2011,7 @@ function App() {
 
   // Periodic Clipboard Sync (Both Host and Guest via WebRTC DataChannel & Socket)
   useEffect(() => {
-    if (!isConnected || !autoClipboardSync) return;
+    if (!isConnected || !autoClipboardSync || isViewOnly) return;
 
     const interval = setInterval(async () => {
       try {
@@ -2045,7 +2035,7 @@ function App() {
     }, 750);
 
     return () => clearInterval(interval);
-  }, [isConnected, autoClipboardSync, sessionRoomId, myDeviceId]);
+  }, [isConnected, autoClipboardSync, isViewOnly, sessionRoomId, myDeviceId]);
 
   // Periodic Ping Measurement
   useEffect(() => {
@@ -2116,12 +2106,7 @@ function App() {
     setIsHostingActive(false);
     setIsHostMode(false);
     setIsConnected(false);
-    peerRef.current?.close();
-    peerRef.current = null;
-    controlChannelRef.current?.close();
-    controlChannelRef.current = null;
-    flowChannelRef.current?.close();
-    flowChannelRef.current = null;
+    hostSessionRef.current.closeAll();
     if (isScreenCapturingRef.current) {
       await invoke("stop_screen_capture").catch(() => {});
       isScreenCapturingRef.current = false;
@@ -2154,6 +2139,7 @@ function App() {
         quality: sessionQuality,
         monitor: sessionMonitor,
         isBlackScreen,
+        viewOnly: isViewOnly,
         guestCursor,
         createdAt: Date.now(),
       }
@@ -2260,6 +2246,9 @@ function App() {
       },
       onClose: () => {
         handleCloseSessionTab(newSessionId);
+      },
+      onViewOnly: (viewOnly) => {
+        setSecondarySessions((prev) => prev.map((s) => (s.id === newSessionId ? { ...s, viewOnly } : s)));
       },
       onPing: (latency) => {
         setSecondarySessions((prev) =>
@@ -2544,6 +2533,9 @@ function App() {
       setIsBlackScreen(false);
       setIsPrivacyCover(false);
       setIsControllingFlowRemote(false);
+      setIsViewOnly(false);
+      isViewOnlyRef.current = false;
+      rejoinAsViewerRef.current = false;
 
       // 4. KVM 모드 정리
       if (flowModeRef.current === "flow") {
@@ -2561,6 +2553,7 @@ function App() {
 
       // 5. 호스트 창 복구 (메인 창인 경우)
       if (isMainWindow && isHostRef.current) {
+        hostSessionRef.current.closeAll();
         setIsHostingActive(false);
         isHostRef.current = false;
         invoke("set_privacy_mode", { enabled: false }).catch(() => {});
@@ -3645,7 +3638,9 @@ function App() {
                         <div style={{ textAlign: "center" }}>
                           <h3 style={{ margin: "0 0 6px 0", fontSize: "1.3rem", color: "#f87171" }}>실시간 화면 송출 중</h3>
                           <p style={{ color: "var(--text-muted)", fontSize: "0.9rem", margin: 0 }}>
-                            게스트가 연결되어 화면과 마우스/키보드가 실시간 동기화되고 있어요.
+                            {guestCount > 1
+                              ? `${guestCount}명이 화면을 보고 있고, 그중 한 명이 제어합니다.`
+                              : "게스트가 연결되어 화면과 마우스/키보드가 실시간 동기화되고 있어요."}
                           </p>
                         </div>
                       </div>
@@ -4482,7 +4477,7 @@ function App() {
 
           {/* 지능형 재연결 안내 배너 */}
           {reconnectNotice && (
-            <div className="reconnect-notice" role="status">
+            <div className="session-notice" role="status">
               <RefreshCw className="spin" size={16} />
               <span>{reconnectNotice}</span>
               <button type="button" onClick={endSession}>
@@ -4490,6 +4485,7 @@ function App() {
               </button>
             </div>
           )}
+          {isViewOnly && !reconnectNotice && <ViewOnlyNotice onTake={() => sendControlEvent({ type: "take-control" })} />}
 
           {/* 상단 플로팅 글래스모피즘 툴바 (단일 화면 모드일 때만 표시) */}
           {!isSplitPane && (

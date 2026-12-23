@@ -11,6 +11,7 @@ import {
   Sliders,
 } from "lucide-react";
 import { RemoteSession } from "../types/session";
+import { ViewOnlyNotice } from "./ViewOnlyNotice";
 
 export type ViewportFitMode = "contain" | "fill" | "cover";
 
@@ -244,6 +245,8 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
       onClick={() => onFocus && onFocus()}
       tabIndex={0}
     >
+      {session.viewOnly && <ViewOnlyNotice onTake={() => sendControlEvent({ type: "take-control" })} />}
+
       {/* 2분할 뷰 상단 상태 & 제어 바 */}
       {isSplitView && (
         <div className="split-pane-header">

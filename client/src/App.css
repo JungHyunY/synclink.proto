@@ -807,7 +807,7 @@ body {
   }
 }
 
-.reconnect-notice {
+.session-notice {
   position: absolute;
   top: 72px;
   left: 50%;
@@ -825,7 +825,7 @@ body {
   white-space: nowrap;
 }
 
-.reconnect-notice button {
+.session-notice button {
   padding: 4px 12px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 8px;
@@ -835,7 +835,7 @@ body {
   cursor: pointer;
 }
 
-.reconnect-notice button:hover {
+.session-notice button:hover {
   background: rgba(255, 255, 255, 0.1);
 }
 

@@ -223,6 +223,9 @@ io.on("connection", (socket) => {
       if (payload && typeof payload === "object") handler(payload);
     });
 
+  // 호스트가 여러 게스트를 구분할 수 있도록 보낸 쪽을 서버가 적는다.
+  const signed = (payload) => ({ ...payload, from: socket.id });
+
   console.log(`🔌 Client connected: ${socket.id} (IP: ${clientIp})`);
 
   // 1. Host 등록 (무인 접속용 PIN/비밀번호 포함)
@@ -339,7 +342,7 @@ io.on("connection", (socket) => {
   // 4. WebRTC 시그널링 (Offer / Answer / ICE Candidate)
   for (const event of ["offer", "answer", "ice-candidate"]) {
     onMessage(event, (payload) => {
-      if (arePeers(socket.id, payload.target)) io.to(payload.target).emit(event, payload);
+      if (arePeers(socket.id, payload.target)) io.to(payload.target).emit(event, signed(payload));
     });
   }
 
@@ -352,7 +355,7 @@ io.on("connection", (socket) => {
       return;
     }
     const host = hostFor(socket, payload.targetRoom);
-    if (host) io.to(host).emit("control-event", payload);
+    if (host) io.to(host).emit("control-event", signed(payload));
   });
 
   // 6. 클립보드 텍스트 실시간 동기화 (게스트끼리는 전달하지 않는다)
@@ -363,13 +366,13 @@ io.on("connection", (socket) => {
       return;
     }
     const host = hostFor(socket, payload.targetRoom);
-    if (host) io.to(host).emit("clipboard-sync", payload);
+    if (host) io.to(host).emit("clipboard-sync", signed(payload));
   });
 
   // 7. 화질 및 FPS 실시간 변경 요청
   onMessage("quality-change", (payload) => {
     const host = hostFor(socket, payload.targetRoom);
-    if (host) io.to(host).emit("quality-change", payload);
+    if (host) io.to(host).emit("quality-change", signed(payload));
   });
 
   // 8. RTT(지연시간) 측정을 위한 Ping
