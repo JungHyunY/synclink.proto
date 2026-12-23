@@ -713,24 +713,75 @@ async fn open_new_window(app_handle: AppHandle, window: Window) -> Result<String
         .as_millis();
     let label = format!("window_{}", timestamp);
 
-    let mut builder = WebviewWindowBuilder::new(
-        &app_handle,
-        &label,
-        WebviewUrl::App("index.html".into()),
-    )
-    .title("SyncLink")
-    .inner_size(1000.0, 680.0)
-    .min_inner_size(1000.0, 680.0)
-    .resizable(false)
-    .maximizable(false);
+    let build = {
+        let (app_handle, label) = (app_handle.clone(), label.clone());
+        move || {
+            let mut builder = WebviewWindowBuilder::new(
+                &app_handle,
+                &label,
+                WebviewUrl::App("index.html".into()),
+            )
+            .title("SyncLink")
+            .inner_size(1000.0, 680.0)
+            .min_inner_size(1000.0, 680.0)
+            .resizable(false)
+            .maximizable(false);
 
-    if let Ok(pos) = window.outer_position() {
-        let offset = (count as i32) * 30;
-        builder = builder.position((pos.x + offset) as f64, (pos.y + offset) as f64);
-    }
+            if let Ok(pos) = window.outer_position() {
+                let offset = (count as i32) * 30;
+                builder = builder.position((pos.x + offset) as f64, (pos.y + offset) as f64);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                builder = builder.with_webview_configuration(mac_addresses::unmasked());
+            }
+            builder.build().map(|_| ())
+        }
+    };
 
-    let _win = builder.build().map_err(|e| format!("새 창 생성 실패: {}", e))?;
+    // 웹뷰 설정은 macOS에서 메인 스레드에서만 만들 수 있다.
+    #[cfg(target_os = "macos")]
+    let built = {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app_handle
+            .run_on_main_thread(move || {
+                let _ = sender.send(build());
+            })
+            .and_then(|_| receiver.recv().map_err(|_| tauri::Error::FailedToReceiveMessage)?)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let built = build();
+    built.map_err(|e| format!("새 창 생성 실패: {}", e))?;
     Ok(label)
+}
+
+#[derive(serde::Serialize)]
+struct Endpoint {
+    address: String,
+    port: u16,
+}
+
+/// 웹뷰의 P2P 포트(`address`:`port`)를 이 기기의 다른 네트워크 주소로도 받는다. 새로 연 주소들을 돌려준다.
+/// Windows의 웹뷰는 모든 네트워크를 스스로 쓰므로 할 일이 없다.
+#[command]
+fn relay_from_other_networks(address: std::net::Ipv4Addr, port: u16) -> Vec<Endpoint> {
+    #[cfg(target_os = "macos")]
+    {
+        let own = address_relay::own_addresses();
+        if !own.contains(&address) {
+            return Vec::new();
+        }
+        own.into_iter()
+            .filter(|other| *other != address)
+            .filter_map(|other| address_relay::start(other, (address, port).into()).ok())
+            .map(|opened| Endpoint { address: opened.ip().to_string(), port: opened.port() })
+            .collect()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (address, port);
+        Vec::new()
+    }
 }
 
 #[command]
@@ -1044,10 +1095,14 @@ fn open_external_url(url: String) -> Result<(), String> {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod address_relay;
 mod capture;
 #[cfg(any(target_os = "macos", test))]
 mod click_count;
 mod kvm_manager;
+#[cfg(target_os = "macos")]
+mod mac_addresses;
 #[cfg(target_os = "macos")]
 mod mac_mouse;
 mod power_manager;
@@ -1141,6 +1196,12 @@ fn main() {
         })
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            for config in &app.config().app.windows {
+                let builder = WebviewWindowBuilder::from_config(app.handle(), config)?;
+                #[cfg(target_os = "macos")]
+                let builder = builder.with_webview_configuration(mac_addresses::unmasked());
+                builder.build()?;
+            }
             kvm_manager::init_kvm(app.handle().clone());
             if let Err(e) = tray_manager::init_tray(app) {
                 eprintln!("⚠️ Failed to initialize system tray: {}", e);
@@ -1150,6 +1211,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_machine_id,
             get_device_name,
+            relay_from_other_networks,
             get_monitors,
             remote_mouse_move, 
             remote_mouse_click,

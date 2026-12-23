@@ -62,6 +62,7 @@ import { ViewOnlyNotice } from "./components/ViewOnlyNotice";
 import { TabItem, LayoutMode, ActivePane, RemoteSession, PendingNewSession } from "./types/session";
 import { startSecondarySession } from "./services/secondarySession";
 import { Guest, HostSession, HostSessionHandlers } from "./services/hostSession";
+import { sendCandidate } from "./services/otherNetworks";
 import { DEFAULT_PIN, generatePin } from "./services/pin";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./services/reconnector";
 import { drawScreenFrames } from "./services/screenFrames";
@@ -1585,7 +1586,7 @@ function App() {
 
     peer.onicecandidate = (e) => {
       if (e.candidate) {
-        socketRef.current?.emit("ice-candidate", { target: targetId, candidate: e.candidate });
+        sendCandidate(e.candidate, (candidate) => socketRef.current?.emit("ice-candidate", { target: targetId, candidate }));
       }
     };
     peer.ontrack = (e) => {

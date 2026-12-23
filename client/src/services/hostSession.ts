@@ -1,4 +1,5 @@
 import { ControlTurns } from "./controlTurns";
+import { sendCandidate } from "./otherNetworks";
 import { preferH264 } from "./sdp";
 
 /** 연결이 끊긴 게스트를 기다리는 시간. */
@@ -58,7 +59,7 @@ export class HostSession {
       else if (channel.label === "synclink-control") this.listenControl(guest, channel);
     };
     peer.onicecandidate = ({ candidate }) => {
-      if (candidate) this.handlers().signal("ice-candidate", { target: id, candidate });
+      if (candidate) sendCandidate(candidate, (candidate) => this.handlers().signal("ice-candidate", { target: id, candidate }));
     };
     peer.onconnectionstatechange = () => this.onConnectionState(guest);
 

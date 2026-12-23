@@ -1,4 +1,5 @@
 import { io, Socket } from "socket.io-client";
+import { sendCandidate } from "./otherNetworks";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./reconnector";
 import { RemoteSession } from "../types/session";
 import { preferH264 } from "./sdp";
@@ -143,7 +144,7 @@ export function startSecondarySession({
 
     pc.onicecandidate = (e) => {
       if (e.candidate && socket?.connected) {
-        socket.emit("ice-candidate", { target: hostTargetId, candidate: e.candidate });
+        sendCandidate(e.candidate, (candidate) => socket?.emit("ice-candidate", { target: hostTargetId, candidate }));
       }
     };
 
