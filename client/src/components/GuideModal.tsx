@@ -105,7 +105,7 @@ export const GuideModal: React.FC<GuideModalProps> = ({
           icon: <Laptop size={18} color="#8a9a5b" />,
           title: "화면 공유 PC (Host)",
           detail:
-            "[내 PC 호스팅] 탭에서 '호스팅 대기 시작'을 켭니다. 화면에 표시되는 9자리 기기 ID와 4자리 PIN 번호를 확인하세요.",
+            "[내 PC 호스팅] 탭에서 '호스팅 대기 시작'을 켭니다. 화면에 표시되는 9자리 기기 ID와 PIN 번호를 확인하세요.",
         },
         {
           icon: <Cast size={18} color="#38bdf8" />,

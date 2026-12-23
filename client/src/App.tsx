@@ -60,6 +60,7 @@ import { NewSessionTab } from "./components/NewSessionTab";
 import { GuideModal } from "./components/GuideModal";
 import { TabItem, LayoutMode, ActivePane, RemoteSession, PendingNewSession } from "./types/session";
 import { startSecondarySession } from "./services/secondarySession";
+import { DEFAULT_PIN, generatePin } from "./services/pin";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./services/reconnector";
 
 const DEFAULT_SERVER_URL = "";
@@ -313,7 +314,7 @@ function App() {
   const [myDeviceId, setMyDeviceId] = useState(() => {
     return localStorage.getItem("synclink_device_id") || "100000000";
   });
-  const [myPin, setMyPin] = useState(() => localStorage.getItem("synclink_pin") || "1234");
+  const [myPin, setMyPin] = useState(() => localStorage.getItem("synclink_pin") || generatePin());
   const [myDeviceName, setMyDeviceName] = useState(() => localStorage.getItem("synclink_devicename") || "");
   const [isHostingActive, setIsHostingActive] = useState(false);
   const [autoHostStandby, setAutoHostStandby] = useState<boolean>(() => localStorage.getItem("synclink_auto_standby") !== "false");
@@ -1332,6 +1333,16 @@ function App() {
     releases.forEach((release) => executeControlEvent(release));
   };
 
+  const applyCaptureSettings = async ({ fps, quality }: { fps?: number; quality?: number }) => {
+    try {
+      await invoke("update_capture_settings", { fps, quality });
+      if (fps) setHostFps(fps);
+      if (quality) setHostQuality(quality);
+    } catch (err) {
+      console.error("Failed to update capture settings:", err);
+    }
+  };
+
   const trackHeldInput = (payload: any) => {
     if (payload.type === "keydown" || payload.type === "keyup") {
       const id = `key:${payload.code || payload.key}`;
@@ -1407,6 +1418,8 @@ function App() {
               console.error("Failed to set clipboard:", err);
             }
           }
+        } else if (payload.type === "change-quality") {
+          await applyCaptureSettings(payload);
         } else if (payload.type === "switch-monitor") {
           activeMonitorRef.current = payload.monitorIndex;
           setHostMonitorIndex(payload.monitorIndex);
@@ -1984,19 +1997,8 @@ function App() {
     });
 
     // ⚡ Quality & FPS Change Event
-    socket.on("quality-change", async (payload: { fps?: number; quality?: number }) => {
-      if (isHostRef.current) {
-        try {
-          await invoke("update_capture_settings", {
-            fps: payload.fps,
-            quality: payload.quality,
-          });
-          if (payload.fps) setHostFps(payload.fps);
-          if (payload.quality) setHostQuality(payload.quality);
-        } catch (err) {
-          console.error("Failed to update capture settings:", err);
-        }
-      }
+    socket.on("quality-change", (payload: { fps?: number; quality?: number }) => {
+      if (isHostRef.current) applyCaptureSettings(payload);
     });
 
     // Host Offline Notification
@@ -3102,6 +3104,7 @@ function App() {
               <button className={`nav-item ${activeTab === "host" ? "active" : ""}`} onClick={() => setActiveTab("host")}>
                 <Laptop size={18} />
                 <span>내 PC 호스팅 (Host)</span>
+                {myPin === DEFAULT_PIN && <span className="nav-item-alert">PIN 변경 필요</span>}
               </button>
               <button className={`nav-item ${activeTab === "devices" ? "active" : ""}`} onClick={() => setActiveTab("devices")}>
                 <BookOpen size={18} />
@@ -3659,6 +3662,14 @@ function App() {
                           placeholder="접속 비밀번호 설정"
                         />
                       </div>
+                      {myPin === DEFAULT_PIN && (
+                        <div className="field-warning" role="alert">
+                          <span>누구나 아는 기본 PIN입니다. 기기 ID만 알면 이 PC를 제어할 수 있으니 바꿔 주세요.</span>
+                          <button type="button" className="btn-main btn-secondary-dark" onClick={() => setMyPin(generatePin())}>
+                            새 PIN 만들기
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div style={{ padding: "12px 14px", background: "rgba(255, 255, 255, 0.03)", borderRadius: "10px", border: "1px solid var(--card-border)", fontSize: "0.85rem", color: "var(--text-muted)", display: "flex", alignItems: "center", gap: "10px" }}>

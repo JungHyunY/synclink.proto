@@ -198,6 +198,31 @@ body {
   color: #ffffff;
 }
 
+.nav-item-alert {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--warning);
+}
+
+.nav-item.active .nav-item-alert {
+  color: inherit;
+}
+
+.field-warning {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.8rem;
+  color: var(--warning);
+}
+
+.field-warning .btn-main {
+  padding: 8px 12px;
+  font-size: 0.8rem;
+  flex-shrink: 0;
+}
+
 .sidebar-footer {
   padding-top: 16px;
   border-top: 1px solid var(--card-border);
