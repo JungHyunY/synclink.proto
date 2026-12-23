@@ -67,6 +67,7 @@ export class HostSession {
     this.announce();
     this.handlers().onGuests(this.guests.size);
 
+    await keepSharp(peer);
     const offer = await peer.createOffer();
     const sdp = { type: offer.type, sdp: preferH264(offer.sdp || "") };
     await peer.setLocalDescription(sdp);
@@ -79,7 +80,6 @@ export class HostSession {
     if (!guest) return;
     await guest.peer.setRemoteDescription({ type: sdp.type, sdp: preferH264(sdp.sdp || "") });
     for (const candidate of guest.candidates.splice(0)) await guest.peer.addIceCandidate(candidate);
-    await keepSharp(guest.peer);
     this.handlers().onConnected();
   }
 
@@ -165,6 +165,10 @@ export class HostSession {
   }
 }
 
+/**
+ * 연결을 협상하기 전에 불러야 한다. macOS의 WebKit은 영상 인코더를 만드는 동안 메인 스레드를 기다리는데,
+ * 그때 setParameters를 부르면 메인 스레드도 인코더를 기다려 앱이 영영 멈춘다.
+ */
 async function keepSharp(peer: RTCPeerConnection) {
   for (const sender of peer.getSenders()) {
     const parameters = sender.getParameters() as RTCRtpSendParameters & { degradationPreference?: string };
