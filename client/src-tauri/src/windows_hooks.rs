@@ -156,3 +156,41 @@ pub fn send_extended_key(key: rdev::Key, pressed: bool) -> bool {
     };
     unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) == 1 }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input_capture::{Bounds, Edge};
+
+    #[test]
+    fn hooks_can_be_installed_and_removed() {
+        let hook = Hook::start(WH_KEYBOARD_LL, Some(on_keyboard));
+        assert!(hook.is_some());
+        drop(hook);
+        assert!(Hook::start(WH_MOUSE_LL, Some(on_mouse)).is_some());
+    }
+
+    #[test]
+    fn input_is_kept_from_this_pc_only_while_controlling() {
+        const F24: u32 = 0x87;
+        let press = |flags| unsafe {
+            let event = KBDLLHOOKSTRUCT { vkCode: F24, flags, ..Default::default() };
+            on_keyboard(HC_ACTION as i32, WPARAM(WM_KEYDOWN as usize), LPARAM(&event as *const _ as isize)).0 != 0
+        };
+        let scroll = || unsafe {
+            let event = MSLLHOOKSTRUCT { mouseData: 120 << 16, ..Default::default() };
+            on_mouse(HC_ACTION as i32, WPARAM(WM_MOUSEWHEEL as usize), LPARAM(&event as *const _ as isize)).0 != 0
+        };
+        assert!(!press(KBDLLHOOKSTRUCT_FLAGS(0)) && !scroll());
+        kvm_manager::decide(|capture| {
+            capture.set_edge(Some(Edge::Right));
+            let screen = Bounds { min_x: 0.0, min_y: 0.0, max_x: 100.0, max_y: 100.0 };
+            capture.moved((99.0, 50.0), (98.0, 50.0), &screen);
+            Verdict::Local
+        });
+        assert!(press(KBDLLHOOKSTRUCT_FLAGS(0)) && scroll());
+        assert!(!press(LLKHF_INJECTED));
+        kvm_manager::release_control(None);
+        assert!(!scroll());
+    }
+}
