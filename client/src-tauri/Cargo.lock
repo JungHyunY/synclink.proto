@@ -4401,7 +4401,7 @@ dependencies = [
 
 [[package]]
 name = "synclink"
-version = "1.0.24"
+version = "1.0.25"
 dependencies = [
  "arboard",
  "block2 0.6.2",
