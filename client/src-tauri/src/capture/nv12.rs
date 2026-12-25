@@ -11,6 +11,13 @@ pub fn fit(width: usize, height: usize, max_width: usize) -> (usize, usize) {
     ((out_width & !1).max(2), (out_height & !1).max(2))
 }
 
+/// 인코더가 밀리지 않고 처리하는 양. 더 큰 화면은 초당 장면 수를 줄인다.
+const PIXELS_PER_SECOND: usize = 170_000_000;
+
+pub fn paced(width: usize, height: usize, fps: u32) -> u32 {
+    fps.min((PIXELS_PER_SECOND / (width * height)) as u32).max(10)
+}
+
 pub struct Bgra<'a> {
     pub data: &'a [u8],
     /// 한 줄의 바이트 수. 너비 × 4보다 클 수 있다.
@@ -136,5 +143,13 @@ mod tests {
         assert_eq!(fit(3024, 1964, 1920), (1920, 1246));
         assert_eq!(fit(1680, 1050, 1920), (1680, 1050));
         assert_eq!(fit(1367, 767, 1920), (1366, 766));
+    }
+
+    #[test]
+    fn large_pictures_are_sent_less_often() {
+        assert_eq!(paced(1920, 1246, 60), 60);
+        assert_eq!(paced(2560, 1662, 60), 39);
+        assert_eq!(paced(3840, 2160, 60), 20);
+        assert_eq!(paced(3840, 2160, 15), 15);
     }
 }

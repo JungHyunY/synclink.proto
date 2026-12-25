@@ -2,6 +2,7 @@ import { ControlTurns } from "./controlTurns";
 import { sendCandidate } from "./otherNetworks";
 import { CoverState } from "./screenCover";
 import { preferH264 } from "./sdp";
+import { captureWidth } from "./viewWidth";
 
 /** 연결이 끊긴 게스트를 기다리는 시간. */
 const GUEST_RETURN_MS = 10_000;
@@ -19,6 +20,8 @@ export interface HostSessionHandlers {
   /** 제어하는 게스트나 그 채널이 바뀌었다. */
   onController(controller: Guest | null): void;
   onGuests(count: number): void;
+  /** 게스트들의 창에 맞춰 화면을 이 너비로 캡처한다. */
+  onViewWidth(width: number): void;
   onConnected(): void;
   onEmpty(): void;
 }
@@ -33,6 +36,8 @@ export interface Guest {
 interface ConnectedGuest extends Guest {
   peer: RTCPeerConnection;
   candidates: RTCIceCandidateInit[];
+  /** 게스트의 창에 그려지는 화면 너비. 예전 버전의 게스트는 알려 주지 않는다. */
+  viewWidth?: number;
   lostTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -68,6 +73,7 @@ export class HostSession {
     screen?.getTracks().forEach((track) => peer.addTrack(track, screen));
     this.announce();
     this.handlers().onGuests(this.guests.size);
+    this.updateViewWidth();
 
     await keepSharp(peer);
     const offer = await peer.createOffer();
@@ -94,7 +100,12 @@ export class HostSession {
   /** 게스트가 P2P나 서버를 거쳐 보낸 제어 내용. */
   receive(from: string | undefined, payload: any) {
     const id = from ?? this.newest;
-    if (payload.type === "take-control" || payload.type === "release-control") {
+    if (payload.type === "view-size") {
+      const guest = this.guests.get(id);
+      if (!guest || !(payload.width > 0)) return;
+      guest.viewWidth = payload.width;
+      this.updateViewWidth(); // 보기만 하는 게스트의 창에도 맞춘다
+    } else if (payload.type === "take-control" || payload.type === "release-control") {
       if (payload.type === "take-control") this.turns.take(id);
       else this.turns.release(id);
       this.announce();
@@ -119,6 +130,7 @@ export class HostSession {
     this.announce();
     this.handlers().onGuests(this.guests.size);
     if (this.guests.size === 0) this.handlers().onEmpty();
+    else this.updateViewWidth();
   }
 
   closeAll() {
@@ -168,6 +180,11 @@ export class HostSession {
 
   private sendCover({ control }: ConnectedGuest, state: CoverState) {
     if (control?.readyState === "open") control.send(JSON.stringify({ type: "screen-cover", ...state }));
+  }
+
+  private updateViewWidth() {
+    const watching = [...this.guests.values()].filter((guest) => guest.mode === "screen");
+    this.handlers().onViewWidth(captureWidth(watching.map((guest) => guest.viewWidth)));
   }
 
   /** 누가 제어하는지 모든 게스트와 이 PC에 알린다. */

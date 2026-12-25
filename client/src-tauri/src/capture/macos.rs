@@ -101,7 +101,7 @@ unsafe fn configuration(display: &DisplayInfo, settings: Settings) -> Retained<S
     configuration.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
     // 설정 객체는 이 문자열을 보관하지 않는다. 직접 만든 문자열은 먼저 해제되어 앱이 죽으므로 OS의 상수를 넘긴다.
     configuration.setColorMatrix(kCGDisplayStreamYCbCrMatrix_ITU_R_709_2);
-    configuration.setMinimumFrameInterval(CMTime::new(1, settings.fps as i32));
+    configuration.setMinimumFrameInterval(CMTime::new(1, nv12::paced(width, height, settings.fps) as i32));
     configuration.setShowsCursor(false);
     configuration
 }

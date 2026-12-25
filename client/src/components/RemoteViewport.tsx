@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
   Zap,
+  Scan,
   Monitor,
   Keyboard,
   Maximize2,
@@ -15,7 +16,8 @@ import { RemoteSession } from "../types/session";
 import { ViewOnlyNotice } from "./ViewOnlyNotice";
 import { RELAY_QUALITY_NOTE } from "../services/linkPath";
 import { SCREEN_COVER_TITLE } from "../services/screenCover";
-import { FitMode, locate, pictureBox } from "../services/viewFit";
+import { useRemoteView } from "../services/remoteView";
+import { FIT_MODES, FitMode } from "../services/viewFit";
 
 interface RemoteViewportProps {
   session: RemoteSession;
@@ -110,6 +112,28 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
     }
   };
 
+  const changeQuality = (quality: 65 | 95) => {
+    setSessionQuality(quality);
+    sendControlEvent({ type: "change-quality", quality, fps: quality === 95 ? 60 : 30 });
+  };
+
+  /** 실제 크기는 원본 해상도로 받아야 뜻이 있으므로 고화질로 바꾼다. */
+  const chooseFit = (mode: FitMode) => {
+    setFitMode(mode);
+    if (mode === "actual" && sessionQuality !== 95) changeQuality(95);
+  };
+  useEffect(() => {
+    if (sessionQuality !== 95) setFitMode((mode) => (mode === "actual" ? "contain" : mode));
+  }, [sessionQuality]);
+
+  const remoteView = useRemoteView({
+    video: videoRef,
+    mode: fitMode,
+    relayed: session.relayed,
+    send: sendControlEvent,
+    onPan: (at) => sendControlEvent({ type: "mousemove", ...at, monitorIndex: sessionMonitor }),
+  });
+
   // 마우스 입력 핸들러
   const handleRemoteInput = (e: React.MouseEvent, type: string) => {
     if (onFocus) onFocus();
@@ -121,12 +145,9 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
       containerRef.current?.focus();
     }
 
-    const rect = video.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-
-    const size = { width: video.videoWidth || 1920, height: video.videoHeight || 1080 };
-    const { x, y } = locate(pictureBox(fitMode, rect, size), { x: e.clientX - rect.left, y: e.clientY - rect.top });
-
+    const at = remoteView.locate(e);
+    if (!at) return;
+    const { x, y } = at;
     const buttonName = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
 
     if (type === "mousemove") {
@@ -230,19 +251,10 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
               type="button"
               className="pane-header-btn"
               onClick={() => {
-                setFitMode((prev) => {
-                  if (prev === "contain") return "fill";
-                  if (prev === "fill") return "cover";
-                  return "contain";
-                });
+                const { next } = FIT_MODES[fitMode];
+                chooseFit(next === "actual" && session.relayed ? "contain" : next);
               }}
-              title={`분할 화면 맞춤: ${
-                fitMode === "contain"
-                  ? "비율 맞춤 (전체 표시)"
-                  : fitMode === "fill"
-                  ? "화면 채우기 (여백 없이 꽉 채움)"
-                  : "영역 확대 (비율 유지 중앙 확대)"
-              } (클릭하여 전환)`}
+              title={`분할 화면 맞춤: ${FIT_MODES[fitMode].title} (클릭하여 전환)`}
               style={{
                 fontSize: "0.72rem",
                 display: "flex",
@@ -255,7 +267,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
             >
               <Sliders size={12} />
               <span>
-                {fitMode === "contain" ? "비율" : fitMode === "fill" ? "채움" : "확대"}
+                {FIT_MODES[fitMode].label}
               </span>
             </button>
 
@@ -264,19 +276,13 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
               type="button"
               className="pane-header-btn"
               disabled={session.relayed}
-              onClick={() => {
-                const isUltra = sessionQuality === 95;
-                const nextQ = isUltra ? 65 : 95;
-                const nextFps = isUltra ? 30 : 60;
-                setSessionQuality(nextQ);
-                sendControlEvent({ type: "change-quality", quality: nextQ, fps: nextFps });
-              }}
+              onClick={() => changeQuality(sessionQuality === 95 ? 65 : 95)}
               title={
                 session.relayed
                   ? RELAY_QUALITY_NOTE
                   : sessionQuality === 95
-                  ? "현재: 1080p Ultra 60fps (클릭하여 720p 분할최적화로 전환)"
-                  : "현재: 720p 분할최적화 30fps (클릭하여 1080p Ultra로 전환)"
+                  ? "현재: 고화질, 창 크기에 맞춤 (클릭하여 속도 우선으로 전환)"
+                  : "현재: 속도 우선 30fps (클릭하여 고화질로 전환)"
               }
               style={{
                 fontSize: "0.72rem",
@@ -287,7 +293,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
               }}
             >
               <Zap size={12} />
-              <span>{sessionQuality === 95 ? "1080p" : "720p"}</span>
+              <span>{sessionQuality === 95 ? "고화질" : "속도"}</span>
             </button>
 
             <button
@@ -395,10 +401,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
               <button
                 className={`toolbar-btn ${sessionQuality === 95 ? "active" : ""}`}
                 disabled={session.relayed}
-                onClick={() => {
-                  setSessionQuality(95);
-                  sendControlEvent({ type: "change-quality", quality: 95, fps: 60 });
-                }}
+                onClick={() => changeQuality(95)}
                 title={session.relayed ? RELAY_QUALITY_NOTE : "초고화질 (60 FPS)"}
               >
                 <Zap size={13} />
@@ -407,13 +410,20 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
 
               <button
                 className={`toolbar-btn ${sessionQuality === 65 ? "active" : ""}`}
-                onClick={() => {
-                  setSessionQuality(65);
-                  sendControlEvent({ type: "change-quality", quality: 65, fps: 30 });
-                }}
+                onClick={() => changeQuality(65)}
                 title="균형 화질 (30 FPS)"
               >
                 <span>Balanced</span>
+              </button>
+
+              <button
+                className={`toolbar-btn ${fitMode === "actual" && !session.relayed ? "active" : ""}`}
+                disabled={session.relayed}
+                onClick={() => chooseFit(fitMode === "actual" ? "contain" : "actual")}
+                title={session.relayed ? RELAY_QUALITY_NOTE : FIT_MODES.actual.title}
+              >
+                <Scan size={13} />
+                <span>실제 크기</span>
               </button>
 
               {/* 모니터 전환 */}
@@ -538,8 +548,10 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
             visible: true,
             clicking: e.buttons > 0,
           });
+          remoteView.pointerMoved(e);
           handleRemoteInput(e as any, "mousemove");
         }}
+        onPointerLeave={remoteView.pointerLeft}
         onWheel={handleWheel}
         style={{ cursor: showVirtualCursor ? "none" : "default" }}
       >
@@ -562,7 +574,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
           onCanPlay={(e) => {
             (e.target as HTMLVideoElement).play().catch(() => {});
           }}
-          style={{ cursor: showVirtualCursor ? "none" : "default", pointerEvents: "none", objectFit: fitMode }}
+          style={{ cursor: showVirtualCursor ? "none" : "default", pointerEvents: "none", objectFit: fitMode === "actual" ? "contain" : fitMode }}
         />
 
         {/* 🎯 선명한 원격 가상 마우스 커서 오버레이 */}

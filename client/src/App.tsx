@@ -24,6 +24,7 @@ import {
   Lock,
   Clipboard,
   Zap,
+  Scan,
   Play,
   Square,
   Eye,
@@ -69,7 +70,8 @@ import { sendCandidate } from "./services/otherNetworks";
 import { DEFAULT_PIN, generatePin } from "./services/pin";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./services/reconnector";
 import { drawScreenFrames } from "./services/screenFrames";
-import { FitMode, locate, pictureBox } from "./services/viewFit";
+import { useRemoteView } from "./services/remoteView";
+import { FIT_MODES, FitMode } from "./services/viewFit";
 import { preferH264 } from "./services/sdp";
 
 const openExternalLink = async (url: string) => {
@@ -1320,6 +1322,9 @@ function App() {
     onFlow: (payload) => handleRemoteFlowMessage(payload),
     onController: (controller) => handleControllerChange(controller),
     onGuests: setGuestCount,
+    onViewWidth: (viewWidth) => {
+      invoke("update_capture_settings", { viewWidth }).catch((err) => console.error("Failed to fit the screen to the guest:", err));
+    },
     onConnected: () => {
       setStatus("Session Active");
       setIsConnected(true);
@@ -2566,6 +2571,23 @@ function App() {
 
   sendControlEventRef.current = sendControlEvent;
 
+  const remoteView = useRemoteView({
+    video: remoteVideoRef,
+    mode: primaryFitMode,
+    relayed: isRelayed,
+    send: sendControlEvent,
+    onPan: (at) => sendControlEvent({ type: "mousemove", ...at, monitorIndex: sessionMonitor }),
+  });
+
+  /** 실제 크기는 원본 해상도로 받아야 뜻이 있으므로 고화질로 바꾼다. */
+  const choosePrimaryFit = (mode: FitMode) => {
+    setPrimaryFitMode(mode);
+    if (mode === "actual" && sessionQuality !== 95) applyQualityPreset(95, 60);
+  };
+  useEffect(() => {
+    if (sessionQuality !== 95) setPrimaryFitMode((mode) => (mode === "actual" ? "contain" : mode));
+  }, [sessionQuality]);
+
   // Guest Input Handlers (Full Mouse Down, Up, Drag, Right-click & Long-press Support)
   const handleRemoteInput = (e: React.MouseEvent, type: string) => {
     if (isHostRef.current) return;
@@ -2577,12 +2599,9 @@ function App() {
       if (wrapper) wrapper.focus();
     }
 
-    const rect = video.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-
-    const size = { width: video.videoWidth || 1920, height: video.videoHeight || 1080 };
-    const { x, y } = locate(pictureBox(primaryFitMode, rect, size), { x: e.clientX - rect.left, y: e.clientY - rect.top });
-
+    const at = remoteView.locate(e);
+    if (!at) return;
+    const { x, y } = at;
     const buttonName = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
 
     if (type === "mousemove") {
@@ -4281,19 +4300,10 @@ function App() {
                   type="button"
                   className="pane-header-btn"
                   onClick={() => {
-                    setPrimaryFitMode((prev) => {
-                      if (prev === "contain") return "fill";
-                      if (prev === "fill") return "cover";
-                      return "contain";
-                    });
+                    const { next } = FIT_MODES[primaryFitMode];
+                    choosePrimaryFit(next === "actual" && isRelayed ? "contain" : next);
                   }}
-                  title={`분할 화면 맞춤: ${
-                    primaryFitMode === "contain"
-                      ? "비율 맞춤 (전체 표시)"
-                      : primaryFitMode === "fill"
-                      ? "화면 채우기 (여백 없이 꽉 채움)"
-                      : "영역 확대 (비율 유지 중앙 확대)"
-                  } (클릭하여 전환)`}
+                  title={`분할 화면 맞춤: ${FIT_MODES[primaryFitMode].title} (클릭하여 전환)`}
                   style={{
                     fontSize: "0.72rem",
                     display: "flex",
@@ -4306,7 +4316,7 @@ function App() {
                 >
                   <Sliders size={12} />
                   <span>
-                    {primaryFitMode === "contain" ? "비율" : primaryFitMode === "fill" ? "채움" : "확대"}
+                    {FIT_MODES[primaryFitMode].label}
                   </span>
                 </button>
 
@@ -4323,8 +4333,8 @@ function App() {
                     isRelayed
                       ? RELAY_QUALITY_NOTE
                       : sessionQuality === 95
-                      ? "현재: 1080p Ultra 60fps (클릭하여 720p 분할최적화로 전환)"
-                      : "현재: 720p 분할최적화 30fps (클릭하여 1080p Ultra로 전환)"
+                      ? "현재: 고화질, 창 크기에 맞춤 (클릭하여 속도 우선으로 전환)"
+                      : "현재: 속도 우선 30fps (클릭하여 고화질로 전환)"
                   }
                   style={{
                     fontSize: "0.72rem",
@@ -4335,7 +4345,7 @@ function App() {
                   }}
                 >
                   <Zap size={12} />
-                  <span>{sessionQuality === 95 ? "1080p" : "720p"}</span>
+                  <span>{sessionQuality === 95 ? "고화질" : "속도"}</span>
                 </button>
 
                 {/* 한/영 전환 */}
@@ -4458,7 +4468,7 @@ function App() {
                     className={`toolbar-btn ${sessionQuality === 95 ? "active" : ""}`}
                     disabled={isRelayed}
                     onClick={() => applyQualityPreset(95, 60)}
-                    title={isRelayed ? RELAY_QUALITY_NOTE : "고화질"}
+                    title={isRelayed ? RELAY_QUALITY_NOTE : "고화질 (창 크기에 맞춘 해상도)"}
                   >
                     <Zap size={14} />
                     <span className="toolbar-label">고화질</span>
@@ -4471,6 +4481,16 @@ function App() {
                   >
                     <Gauge size={14} />
                     <span className="toolbar-label">속도 우선</span>
+                  </button>
+
+                  <button
+                    className={`toolbar-btn ${primaryFitMode === "actual" && !isRelayed ? "active" : ""}`}
+                    disabled={isRelayed}
+                    onClick={() => choosePrimaryFit(primaryFitMode === "actual" ? "contain" : "actual")}
+                    title={isRelayed ? RELAY_QUALITY_NOTE : FIT_MODES.actual.title}
+                  >
+                    <Scan size={14} />
+                    <span className="toolbar-label">실제 크기</span>
                   </button>
 
                   {/* 모니터 전환 */}
@@ -4980,8 +5000,10 @@ function App() {
                     visible: true,
                     clicking: e.buttons > 0,
                   });
+                  remoteView.pointerMoved(e);
                   handleRemoteInput(e as any, "mousemove");
                 }}
+                onPointerLeave={remoteView.pointerLeft}
                 onWheel={handleWheel}
                 style={{ cursor: showVirtualCursor ? "none" : "default" }}
               >
@@ -5005,7 +5027,7 @@ function App() {
                   onCanPlay={(e) => {
                     (e.target as HTMLVideoElement).play().catch(() => {});
                   }}
-                  style={{ cursor: showVirtualCursor ? "none" : "default", pointerEvents: "none", objectFit: primaryFitMode }}
+                  style={{ cursor: showVirtualCursor ? "none" : "default", pointerEvents: "none", objectFit: primaryFitMode === "actual" ? "contain" : primaryFitMode }}
                 />
 
                 {/* 🎯 선명한 원격 마우스 커서 오버레이 (Virtual Remote Cursor) */}

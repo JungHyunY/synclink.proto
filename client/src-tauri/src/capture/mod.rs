@@ -71,28 +71,33 @@ fn run_screenshots(screen: &Screen, settings: impl Fn() -> Settings, running: im
     while running() && started.elapsed() < RETRY_FAST_CAPTURE {
         let frame_started = Instant::now();
         let Settings { max_width, fps } = settings();
-        if let Err(error) = publish_screenshot(screen, max_width as usize) {
-            println!("⚠️ Screenshot failed: {error}");
-            std::thread::sleep(WAIT_FOR_FRAME);
-        }
+        let fps = match publish_screenshot(screen, max_width as usize) {
+            Ok((width, height)) => nv12::paced(width, height, fps),
+            Err(error) => {
+                println!("⚠️ Screenshot failed: {error}");
+                std::thread::sleep(WAIT_FOR_FRAME);
+                fps
+            }
+        };
         std::thread::sleep(Duration::from_secs_f64(1.0 / fps as f64).saturating_sub(frame_started.elapsed()));
     }
 }
 
-fn publish_screenshot(screen: &Screen, max_width: usize) -> Result<(), String> {
+/// 내보낸 그림의 크기를 돌려준다.
+fn publish_screenshot(screen: &Screen, max_width: usize) -> Result<(usize, usize), String> {
     let image = screen.capture().map_err(|e| e.to_string())?;
     let (width, height) = (image.width() as usize, image.height() as usize);
     let mut data = image.into_raw();
     data.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2)); // RGBA → BGRA
-    publish_bgra(&nv12::Bgra { data: &data, stride: width * 4, width, height }, max_width);
-    Ok(())
+    Ok(publish_bgra(&nv12::Bgra { data: &data, stride: width * 4, width, height }, max_width))
 }
 
-fn publish_bgra(source: &nv12::Bgra, max_width: usize) {
+fn publish_bgra(source: &nv12::Bgra, max_width: usize) -> (usize, usize) {
     let (width, height) = nv12::fit(source.width, source.height, max_width);
     let mut frame = new_frame(width, height);
     nv12::convert(source, width, height, &mut frame[HEADER_LEN..]);
     publish(frame);
+    (width, height)
 }
 
 /// 다음 프레임이 나올 때까지 기다렸다가 응답을 만든다. 전용 스레드에서 부른다.

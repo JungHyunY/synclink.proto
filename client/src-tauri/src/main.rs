@@ -12,8 +12,10 @@ use std::hash::{Hash, Hasher};
 static CAPTURE_SESSION_ID: AtomicUsize = AtomicUsize::new(0);
 static CAPTURE_FPS: AtomicUsize = AtomicUsize::new(30);
 static CAPTURE_QUALITY: AtomicUsize = AtomicUsize::new(50);
-/// 화질이 이 값 이상이면 1080p, 아니면 720p로 보낸다.
-const FULL_HD_QUALITY: usize = 80;
+/// 게스트의 창에 그려지는 너비. 고화질일 때 화면을 이 너비로 줄여 보낸다.
+static CAPTURE_VIEW_WIDTH: AtomicUsize = AtomicUsize::new(1920);
+/// 화질이 이 값 이상이면 게스트의 창에 맞춘 너비로, 아니면 1280 이하로 보낸다.
+const SHARP_QUALITY: usize = 80;
 
 // --- 키보드 매핑 ---
 fn str_to_key(key_str: &str) -> Option<Key> {
@@ -420,8 +422,16 @@ fn remote_shortcut(keys: Vec<String>) {
     }
 }
 
+fn capture_width(quality: usize, view_width: usize) -> u32 {
+    let limit = if quality >= SHARP_QUALITY { view_width } else { view_width.min(1280) };
+    limit as u32
+}
+
 #[command]
-fn update_capture_settings(fps: Option<u32>, quality: Option<u8>) {
+fn update_capture_settings(fps: Option<u32>, quality: Option<u8>, view_width: Option<u32>) {
+    if let Some(width) = view_width {
+        CAPTURE_VIEW_WIDTH.store(width.clamp(640, 3840) as usize, Ordering::Relaxed);
+    }
     if let Some(f) = fps {
         let clamped_fps = f.clamp(10, 60) as usize;
         CAPTURE_FPS.store(clamped_fps, Ordering::Relaxed);
@@ -452,7 +462,7 @@ async fn start_screen_capture(monitor_index: usize, fps: Option<u32>, quality: O
         capture::run(
             monitor_index,
             || capture::Settings {
-                max_width: if CAPTURE_QUALITY.load(Ordering::Relaxed) >= FULL_HD_QUALITY { 1920 } else { 1280 },
+                max_width: capture_width(CAPTURE_QUALITY.load(Ordering::Relaxed), CAPTURE_VIEW_WIDTH.load(Ordering::Relaxed)),
                 fps: CAPTURE_FPS.load(Ordering::Relaxed) as u32,
             },
             || CAPTURE_SESSION_ID.load(Ordering::SeqCst) == my_session_id,
@@ -1000,12 +1010,20 @@ fn remote_mouse_wheel(delta_y: i64) {
 
 #[cfg(test)]
 mod tests {
-    use super::wheel_step;
+    use super::{capture_width, wheel_step};
 
     #[test]
     fn one_wheel_notch_scrolls_one_hundred_pixels_on_macos() {
         assert_eq!(wheel_step(100, true), -100);
         assert_eq!(wheel_step(-100, true), 100);
+    }
+
+    #[test]
+    fn sharp_quality_follows_the_guest_window() {
+        assert_eq!(capture_width(95, 2560), 2560);
+        assert_eq!(capture_width(95, 900), 900);
+        assert_eq!(capture_width(65, 2560), 1280);
+        assert_eq!(capture_width(65, 900), 900);
     }
 
     #[test]

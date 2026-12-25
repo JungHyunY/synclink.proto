@@ -32,6 +32,7 @@ pub fn run(display: &DisplayInfo, settings: impl Fn() -> Settings, running: impl
             println!("⚠️ Screen capture interrupted: {error}");
             duplicator = reopen(monitor, &running)?;
         }
+        let fps = duplicator.paced(max_width as usize, fps);
         std::thread::sleep(Duration::from_secs_f64(1.0 / fps as f64).saturating_sub(started.elapsed()));
     }
     Ok(())
@@ -85,6 +86,12 @@ impl Duplicator {
             return Err(DXGI_ERROR_UNSUPPORTED.into()); // 돌려놓은 화면은 돌리지 않은 그림으로 온다
         }
         Ok(Self { device, context, duplication, staging: None })
+    }
+
+    fn paced(&self, max_width: usize, fps: u32) -> u32 {
+        let Some((_, desc)) = &self.staging else { return fps };
+        let (width, height) = nv12::fit(desc.Width as usize, desc.Height as usize, max_width);
+        nv12::paced(width, height, fps)
     }
 
     /// 화면이 바뀌었으면 프레임을 하나 내보낸다. 그대로면 아무것도 하지 않는다.
