@@ -69,6 +69,7 @@ import { sendCandidate } from "./services/otherNetworks";
 import { DEFAULT_PIN, generatePin } from "./services/pin";
 import { RECONNECT_DELAYS_MS, Reconnector } from "./services/reconnector";
 import { drawScreenFrames } from "./services/screenFrames";
+import { FitMode, locate, pictureBox } from "./services/viewFit";
 import { preferH264 } from "./services/sdp";
 
 const openExternalLink = async (url: string) => {
@@ -179,7 +180,7 @@ function App() {
   const secondaryControllersRef = useRef<Map<string, { sendControl: (p: any) => void; toggleScreenCover: () => void; close: () => void }>>(new Map());
   const [pendingTabs, setPendingTabs] = useState<PendingNewSession[]>([]);
   const connectingFromTabRef = useRef<string | null>(null);
-  const [primaryFitMode, setPrimaryFitMode] = useState<"contain" | "fill" | "cover">("contain");
+  const [primaryFitMode, setPrimaryFitMode] = useState<FitMode>("contain");
 
   // Custom Modal Dialog State (replaces native browser alerts/confirms)
   const [dialogConfig, setDialogConfig] = useState<CustomDialogConfig | null>(null);
@@ -2579,58 +2580,8 @@ function App() {
     const rect = video.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
 
-    // 비디오 원본 비율과 엘리먼트 크기 기반 오차 보정 (primaryFitMode 대응)
-    const vWidth = video.videoWidth > 0 ? video.videoWidth : 1920;
-    const vHeight = video.videoHeight > 0 ? video.videoHeight : 1080;
-    const videoRatio = vWidth / vHeight;
-    const elemRatio = rect.width / rect.height;
-
-    let x = 0;
-    let y = 0;
-
-    if (primaryFitMode === "fill") {
-      // 꽉 채우기 (Stretch): 직사각형 전체 영역에 1:1 선형 매핑
-      x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-    } else if (primaryFitMode === "cover") {
-      // 영역 채움 (Cover): 넘치는 축을 기준으로 잘려나간 오프셋 역보정
-      let renderWidth = rect.width;
-      let renderHeight = rect.height;
-      let offsetX = 0;
-      let offsetY = 0;
-
-      if (elemRatio > videoRatio) {
-        renderHeight = rect.width / videoRatio;
-        offsetY = (rect.height - renderHeight) / 2;
-      } else {
-        renderWidth = rect.height * videoRatio;
-        offsetX = (rect.width - renderWidth) / 2;
-      }
-
-      const clickX = e.clientX - rect.left - offsetX;
-      const clickY = e.clientY - rect.top - offsetY;
-      x = Math.max(0, Math.min(1, clickX / renderWidth));
-      y = Math.max(0, Math.min(1, clickY / renderHeight));
-    } else {
-      // 비율 맞춤 (Contain): 레터박스 여백 제외 정밀 오프셋 보정
-      let renderWidth = rect.width;
-      let renderHeight = rect.height;
-      let offsetX = 0;
-      let offsetY = 0;
-
-      if (elemRatio > videoRatio) {
-        renderWidth = rect.height * videoRatio;
-        offsetX = (rect.width - renderWidth) / 2;
-      } else {
-        renderHeight = rect.width / videoRatio;
-        offsetY = (rect.height - renderHeight) / 2;
-      }
-
-      const clickX = e.clientX - rect.left - offsetX;
-      const clickY = e.clientY - rect.top - offsetY;
-      x = Math.max(0, Math.min(1, clickX / renderWidth));
-      y = Math.max(0, Math.min(1, clickY / renderHeight));
-    }
+    const size = { width: video.videoWidth || 1920, height: video.videoHeight || 1080 };
+    const { x, y } = locate(pictureBox(primaryFitMode, rect, size), { x: e.clientX - rect.left, y: e.clientY - rect.top });
 
     const buttonName = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
 
