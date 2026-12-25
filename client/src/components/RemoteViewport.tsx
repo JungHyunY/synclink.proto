@@ -3,6 +3,7 @@ import {
   Activity,
   Zap,
   Scan,
+  Gauge,
   Monitor,
   Keyboard,
   Maximize2,
@@ -402,18 +403,19 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
                 className={`toolbar-btn ${sessionQuality === 95 ? "active" : ""}`}
                 disabled={session.relayed}
                 onClick={() => changeQuality(95)}
-                title={session.relayed ? RELAY_QUALITY_NOTE : "초고화질 (60 FPS)"}
+                title={session.relayed ? RELAY_QUALITY_NOTE : "고화질 (창 크기에 맞춘 해상도)"}
               >
-                <Zap size={13} />
-                <span>Ultra 60fps</span>
+                <Zap size={14} />
+                <span className="toolbar-label">고화질</span>
               </button>
 
               <button
                 className={`toolbar-btn ${sessionQuality === 65 ? "active" : ""}`}
                 onClick={() => changeQuality(65)}
-                title="균형 화질 (30 FPS)"
+                title="속도 우선 (화질을 낮춰 더 부드럽게)"
               >
-                <span>Balanced</span>
+                <Gauge size={14} />
+                <span className="toolbar-label">속도 우선</span>
               </button>
 
               <button
@@ -422,8 +424,8 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
                 onClick={() => chooseFit(fitMode === "actual" ? "contain" : "actual")}
                 title={session.relayed ? RELAY_QUALITY_NOTE : FIT_MODES.actual.title}
               >
-                <Scan size={13} />
-                <span>실제 크기</span>
+                <Scan size={14} />
+                <span className="toolbar-label">실제 크기</span>
               </button>
 
               {/* 모니터 전환 */}
@@ -437,7 +439,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
                 title="화면 전환"
               >
                 <Monitor size={14} />
-                <span>Display {sessionMonitor + 1}</span>
+                <span>{sessionMonitor + 1}</span>
               </button>
 
               {/* 화면 가림 */}
@@ -449,13 +451,13 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
                 title={SCREEN_COVER_TITLE}
               >
                 <EyeOff size={14} />
-                <span>화면 가림</span>
+                <span className="toolbar-label">화면 가림</span>
               </button>
 
               {/* 한/영 전환 */}
               <button className="toolbar-btn" onClick={triggerHangulToggle} title="한/영 입력 전환">
                 <span style={{ fontWeight: 800, fontSize: "0.8rem", color: "#38bdf8" }}>한/A</span>
-                <span>한/영</span>
+                <span className="toolbar-label">한/영</span>
               </button>
 
               {/* 단축키 메뉴 */}
@@ -466,7 +468,7 @@ export const RemoteViewport: React.FC<RemoteViewportProps> = ({
                   title="단축키 퀵 전송"
                 >
                   <Keyboard size={14} />
-                  <span>단축키</span>
+                  <span className="toolbar-label">단축키</span>
                 </button>
 
                 {showShortcutsMenu && (
