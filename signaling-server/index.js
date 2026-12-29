@@ -10,11 +10,11 @@ const PORT = process.env.PORT || 5963;
 const SSL_KEY_PATH = process.env.SSL_KEY_PATH || "";
 const SSL_CERT_PATH = process.env.SSL_CERT_PATH || "";
 
-// Map<roomId, { hostSocketId, password, deviceName, online, guests, waitingHosts }>
+// Map<roomId, { hostSocketId, password, deviceName, guests, waitingHosts }>
 // waitingHosts: 기존 연결이 끝나면 이어받을 호스트 등록. Map<socketId, 등록 함수>
 const rooms = new Map();
 
-// ─── 1. 보안: 무차별 대입(Brute-Force) 방지 Rate Limiting ───
+// 보안: 무차별 대입(Brute-Force) 방지 Rate Limiting
 // Map<clientIp_roomId, { failedCount, lockUntil, lastFailure }>
 const authRateLimits = new Map();
 const MAX_FAILED_ATTEMPTS = 5;
@@ -45,7 +45,7 @@ setInterval(() => {
   }
 }, 60 * 1000).unref();
 
-// ─── 2. STUN / TURN ICE 서버 목록 ───
+// STUN / TURN ICE 서버 목록
 const STUN_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
@@ -71,7 +71,7 @@ function iceServersFor(socketId) {
   ];
 }
 
-// ─── OS 방화벽 인바운드 포트 자동 개방 (Linux UFW / firewalld / Windows netsh) ───
+// OS 방화벽 인바운드 포트 자동 개방 (Linux UFW / firewalld / Windows netsh)
 function autoOpenFirewallPort(port) {
   const platform = os.platform();
   let cmd = "";
@@ -85,15 +85,15 @@ function autoOpenFirewallPort(port) {
   if (cmd) {
     exec(cmd, (err) => {
       if (err) {
-        console.log(`ℹ️ [Firewall] 자동 방화벽 개방 건너뜀 (수동 설정 또는 root/관리자 권한 필요)`);
+        console.log(`[Firewall] 자동 방화벽 개방 건너뜀 (수동 설정 또는 root/관리자 권한 필요)`);
       } else {
-        console.log(`🔓 [Firewall] OS 방화벽 포트 ${port}/TCP 인바운드 허용 완료`);
+        console.log(`[Firewall] OS 방화벽 포트 ${port}/TCP 인바운드 허용 완료`);
       }
     });
   }
 }
 
-// ─── HTTP / HTTPS 서버 핸들러 ───
+// HTTP / HTTPS 서버 핸들러
 const requestHandler = (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -105,7 +105,7 @@ const requestHandler = (req, res) => {
     return;
   }
 
-  // 1) Health Check
+  // Health Check
   if (req.url === "/health" || req.url === "/ping" || req.url === "/") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
     res.end(
@@ -121,7 +121,7 @@ const requestHandler = (req, res) => {
     return;
   }
 
-  // 2) STUN 목록 엔드포인트 (/ice-servers). 중계 서버 접속 정보는 PIN을 통과한 세션에만 준다.
+  // STUN 목록 엔드포인트 (/ice-servers). 중계 서버 접속 정보는 PIN을 통과한 세션에만 준다.
   if (req.url === "/ice-servers") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify({ iceServers: STUN_SERVERS }));
@@ -132,7 +132,7 @@ const requestHandler = (req, res) => {
   res.end("Not Found");
 };
 
-// ─── 4. HTTPS (WSS) 자동 감지 및 인스턴스 초기화 ───
+// HTTPS (WSS) 자동 감지 및 인스턴스 초기화
 let server;
 let isHttps = false;
 
@@ -149,9 +149,9 @@ if (
     };
     server = https.createServer(sslOptions, requestHandler);
     isHttps = true;
-    console.log(`🔒 [SSL] HTTPS / WSS 보안 소켓 모드로 활성화되었습니다.`);
+    console.log(`[SSL] HTTPS / WSS 보안 소켓 모드로 활성화되었습니다.`);
   } catch (sslErr) {
-    console.warn(`⚠️ [SSL] 인증서 로드 실패, HTTP 모드로 폴백합니다:`, sslErr.message);
+    console.warn(`[SSL] 인증서 로드 실패, HTTP 모드로 폴백합니다:`, sslErr.message);
     server = http.createServer(requestHandler);
   }
 } else {
@@ -190,24 +190,20 @@ function start() {
       }
     }
 
-    console.log("\n=======================================================");
-    console.log(`  🚀 Yoonikon SyncLink Signaling Server v1.0.1 [${isHttps ? "WSS/HTTPS" : "WS/HTTP"}]`);
-    console.log("=======================================================");
-    console.log(`  📡 [Local Host]  ${protocol}://localhost:${PORT}`);
+    console.log(`Yoonikon SyncLink Signaling Server v1.0.1 [${isHttps ? "WSS/HTTPS" : "WS/HTTP"}]`);
+    console.log(`  [Local Host]  ${protocol}://localhost:${PORT}`);
     if (!openFirewall) {
       console.log(`  [This PC only]  ${protocol}://${host}:${PORT} (리버스 프록시의 주소로 접속하세요)`);
     } else if (ips.length > 0) {
       ips.forEach((ip) => {
-        console.log(`  🌐 [Network IP]  ${protocol}://${ip}:${PORT}`);
+        console.log(`  [Network IP]  ${protocol}://${ip}:${PORT}`);
       });
     } else {
-      console.log(`  🌐 [Network IP]  ${protocol}://0.0.0.0:${PORT}`);
+      console.log(`  [Network IP]  ${protocol}://0.0.0.0:${PORT}`);
     }
-    console.log(`  🛡️ [Security]    PIN ${MAX_FAILED_ATTEMPTS}회 오류 시 ${LOCKOUT_MS / 1000}초부터 최대 ${MAX_LOCKOUT_MS / 60000}분까지 자동 차단`);
-    console.log(`  🌐 [중계 서버]   ${process.env.TURN_HOST && process.env.TURN_SECRET ? process.env.TURN_HOST : "없음 (직접 연결만 가능, install-relay.sh 참고)"}`);
-    console.log("=======================================================");
-    console.log("  💡 원격 접속할 기기의 [설정] 탭에 위 주소를 입력하세요.");
-    console.log("=======================================================\n");
+    console.log(`  [Security]    PIN ${MAX_FAILED_ATTEMPTS}회 오류 시 ${LOCKOUT_MS / 1000}초부터 최대 ${MAX_LOCKOUT_MS / 60000}분까지 자동 차단`);
+    console.log(`  [중계 서버]   ${process.env.TURN_HOST && process.env.TURN_SECRET ? process.env.TURN_HOST : "없음 (직접 연결만 가능, install-relay.sh 참고)"}`);
+    console.log("  원격 접속할 기기의 [설정] 탭에 위 주소를 입력하세요.");
   });
 }
 
@@ -238,20 +234,20 @@ io.on("connection", (socket) => {
   // 호스트가 여러 게스트를 구분할 수 있도록 보낸 쪽을 서버가 적는다.
   const signed = (payload) => ({ ...payload, from: socket.id });
 
-  console.log(`🔌 Client connected: ${socket.id} (IP: ${clientIp})`);
+  console.log(`Client connected: ${socket.id} (IP: ${clientIp})`);
 
-  // 1. Host 등록 (무인 접속용 PIN/비밀번호 포함)
+  // Host 등록 (무인 접속용 PIN/비밀번호 포함)
   onMessage("register-host", registerHost);
 
   function registerHost({ roomId, password, deviceName }) {
     if (typeof roomId !== "string" || !roomId) return;
     const existing = rooms.get(roomId);
-    if (existing && existing.online && existing.hostSocketId !== socket.id) {
+    if (existing && existing.hostSocketId !== socket.id) {
       const activeHostSocket = io.sockets.sockets.get(existing.hostSocketId);
       if (activeHostSocket && activeHostSocket.connected) {
         // 같은 앱의 중복 창이거나, 네트워크가 끊겼다 돌아온 호스트다. 후자라면 기존 연결은 곧 끊긴다.
         existing.waitingHosts.set(socket.id, () => registerHost({ roomId, password, deviceName }));
-        console.log(`⏳ Host Registration waiting for Room ${roomId}: Active host ${existing.hostSocketId} already registered.`);
+        console.log(`Host Registration waiting for Room ${roomId}: Active host ${existing.hostSocketId} already registered.`);
         socket.emit("host-registered", {
           success: true,
           roomId,
@@ -265,24 +261,22 @@ io.on("connection", (socket) => {
       hostSocketId: socket.id,
       password: password || "",
       deviceName: deviceName || "Remote Host",
-      online: true,
       guests: existing ? existing.guests : new Set(),
       waitingHosts: existing ? existing.waitingHosts : new Map(),
     });
-    console.log(`🖥️ Host Registered -> Room ID: ${roomId} [${deviceName}]`);
+    console.log(`Host Registered -> Room ID: ${roomId} [${deviceName}]`);
     socket.emit("host-registered", { success: true, roomId });
   }
 
-  // 2. Guest 인증 및 접속 요청 (무차별 대입 차단 적용)
+  // Guest 인증 및 접속 요청 (무차별 대입 차단 적용)
   onMessage("auth-connect", ({ roomId, password, mode }) => {
     const rateLimitKey = `${clientIp}_${roomId}`;
     const limitRecord = authRateLimits.get(rateLimitKey);
     const now = Date.now();
 
-    // 락아웃 확인
     if (limitRecord && limitRecord.lockUntil && limitRecord.lockUntil > now) {
       const remainingSec = Math.ceil((limitRecord.lockUntil - now) / 1000);
-      console.log(`🚫 Auth Blocked: IP ${clientIp} is locked out for Room ${roomId} (${remainingSec}s left)`);
+      console.log(`Auth Blocked: IP ${clientIp} is locked out for Room ${roomId} (${remainingSec}s left)`);
       socket.emit("auth-response", {
         success: false,
         error: `비밀번호 입력 ${limitRecord.failedCount}회 실패로 보안 차단되었습니다. ${remainingSec}초 후에 다시 시도해주세요.`,
@@ -291,8 +285,8 @@ io.on("connection", (socket) => {
     }
 
     const room = rooms.get(roomId);
-    if (!room || !room.online) {
-      console.log(`❌ Auth Failed (Room not found or offline): ${roomId}`);
+    if (!room) {
+      console.log(`Auth Failed (Room not found or offline): ${roomId}`);
       socket.emit("auth-response", {
         success: false,
         error: "호스트가 오프라인이거나 기기 ID를 찾을 수 없어요.",
@@ -301,7 +295,6 @@ io.on("connection", (socket) => {
     }
 
     if (!room.password || room.password !== password) {
-      // 실패 횟수 누적
       const currentFails = (limitRecord ? limitRecord.failedCount : 0) + 1;
       const lockMs = lockoutMs(currentFails);
 
@@ -312,7 +305,7 @@ io.on("connection", (socket) => {
       });
 
       console.log(
-        `❌ Auth Failed (Wrong PIN) -> Room: ${roomId}, IP: ${clientIp}, Fails: ${currentFails}/${MAX_FAILED_ATTEMPTS}`
+        `Auth Failed (Wrong PIN) -> Room: ${roomId}, IP: ${clientIp}, Fails: ${currentFails}/${MAX_FAILED_ATTEMPTS}`
       );
 
       const errorMsg = lockMs
@@ -326,14 +319,13 @@ io.on("connection", (socket) => {
       return;
     }
 
-    // 인증 성공 시 Rate Limit 기록 초기화
     authRateLimits.delete(rateLimitKey);
 
     socket.data.joinedRoomId = roomId;
     room.guests.add(socket.id);
 
     console.log(
-      `🔑 Auth Success: Guest (${socket.id}) -> Room: ${roomId} [Mode: ${mode || "screen"}]`
+      `Auth Success: Guest (${socket.id}) -> Room: ${roomId} [Mode: ${mode || "screen"}]`
     );
     socket.emit("auth-response", {
       success: true,
@@ -343,7 +335,6 @@ io.on("connection", (socket) => {
       iceServers: iceServersFor(socket.id),
     });
 
-    // Host에게 새 게스트가 연결되었음을 알림
     io.to(room.hostSocketId).emit("user-connected", {
       guestId: socket.id,
       mode: mode || "screen",
@@ -351,14 +342,14 @@ io.on("connection", (socket) => {
     });
   });
 
-  // 4. WebRTC 시그널링 (Offer / Answer / ICE Candidate)
+  // WebRTC 시그널링 (Offer / Answer / ICE Candidate)
   for (const event of ["offer", "answer", "ice-candidate"]) {
     onMessage(event, (payload) => {
       if (arePeers(socket.id, payload.target)) io.to(payload.target).emit(event, signed(payload));
     });
   }
 
-  // ─── 3. 고빈도 제어 신호 최적화 ───
+  // 고빈도 제어 신호 최적화
   // mousemove 등 고주기 스트리밍 이벤트가 서버 CPU와 대역폭을 잠식하지 않도록 필터링
   // 마우스 이동은 WebRTC P2P DataChannel로 통신하고, 시그널링 소켓으로는 비상 키/클릭 이벤트만 통과
   onMessage("control-event", (payload) => {
@@ -370,7 +361,7 @@ io.on("connection", (socket) => {
     if (host) io.to(host).emit("control-event", signed(payload));
   });
 
-  // 6. 클립보드 텍스트 실시간 동기화 (게스트끼리는 전달하지 않는다)
+  // 클립보드 텍스트 실시간 동기화 (게스트끼리는 전달하지 않는다)
   onMessage("clipboard-sync", (payload) => {
     const room = rooms.get(payload.targetRoom);
     if (room && room.hostSocketId === socket.id) {
@@ -381,13 +372,13 @@ io.on("connection", (socket) => {
     if (host) io.to(host).emit("clipboard-sync", signed(payload));
   });
 
-  // 7. 화질 및 FPS 실시간 변경 요청
+  // 화질 및 FPS 실시간 변경 요청
   onMessage("quality-change", (payload) => {
     const host = hostFor(socket, payload.targetRoom);
     if (host) io.to(host).emit("quality-change", signed(payload));
   });
 
-  // 8. RTT(지연시간) 측정을 위한 Ping
+  // RTT(지연시간) 측정을 위한 Ping
   socket.on("ping-check", (...args) => {
     const callback = args.find((a) => typeof a === "function");
     if (typeof callback === "function") {
@@ -396,29 +387,28 @@ io.on("connection", (socket) => {
     }
   });
 
-  // 9. 게스트 명시적 세션 종료 처리
+  // 게스트 명시적 세션 종료 처리
   onMessage("guest-disconnect", ({ roomId }) => {
     leaveRoom(roomId || socket.data.joinedRoomId);
   });
 
-  // 10. 소켓 연결 해제 처리 (Host 또는 Guest 종료)
+  // 소켓 연결 해제 처리 (Host 또는 Guest 종료)
   socket.on("disconnect", () => {
-    console.log(`❌ Client disconnected: ${socket.id}`);
+    console.log(`Client disconnected: ${socket.id}`);
 
-    // 1) 호스트인 경우 방 정리
+    // 호스트인 경우 방 정리
     for (const [roomId, room] of [...rooms]) {
       room.waitingHosts.delete(socket.id);
       if (room.hostSocketId === socket.id) {
-        room.online = false;
         for (const guestId of room.guests) io.to(guestId).emit("host-offline", { roomId });
         rooms.delete(roomId);
-        console.log(`🛑 Host disconnected, Room closed: ${roomId}`);
+        console.log(`Host disconnected, Room closed: ${roomId}`);
         // 가장 최근 등록이 이어받고 나머지는 다시 기다린다.
         for (const takeOver of [...room.waitingHosts.values()].reverse()) takeOver();
       }
     }
 
-    // 2) 게스트인 경우 세션 정리
+    // 게스트인 경우 세션 정리
     for (const roomId of rooms.keys()) leaveRoom(roomId);
   });
 
@@ -427,7 +417,7 @@ io.on("connection", (socket) => {
     if (!host) return;
     rooms.get(roomId).guests.delete(socket.id);
     io.to(host).emit("guest-disconnected", { guestId: socket.id });
-    console.log(`👋 Guest (${socket.id}) left Room: ${roomId}`);
+    console.log(`Guest (${socket.id}) left Room: ${roomId}`);
   }
 });
 
