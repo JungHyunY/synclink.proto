@@ -92,7 +92,7 @@ docker compose up -d
 curl -fsSL https://raw.githubusercontent.com/JungHyunY/synclink.proto/main/signaling-server/install.sh | sudo bash
 ```
 
-> nginx, Caddy 같은 리버스 프록시 뒤에서 실행할 때는 `TRUST_PROXY=1`을 설정하세요. PIN 차단에 실제 접속자 주소를 씁니다. 직접 접속하는 환경에서는 설정하지 마세요.
+> nginx, Caddy 같은 리버스 프록시 뒤에서 실행할 때는 `TRUST_PROXY=1`과 `HOST=127.0.0.1`을 설정하세요. `TRUST_PROXY=1`은 PIN 차단에 실제 접속자 주소를 쓰게 하고, `HOST=127.0.0.1`은 프록시만 서버에 닿게 합니다(이때 서버는 방화벽을 열지 않습니다). 직접 접속하는 환경에서는 둘 다 설정하지 마세요.
 
 ---
 

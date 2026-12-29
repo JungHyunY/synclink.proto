@@ -92,7 +92,7 @@ docker compose up -d
 curl -fsSL https://raw.githubusercontent.com/JungHyunY/synclink.proto/main/signaling-server/install.sh | sudo bash
 ```
 
-> Behind a reverse proxy (nginx, Caddy), set `TRUST_PROXY=1` so that PIN lockouts use the real client address. Leave it unset when clients connect directly.
+> Behind a reverse proxy (nginx, Caddy), set `TRUST_PROXY=1` so that PIN lockouts use the real client address, and `HOST=127.0.0.1` so that only the proxy can reach the server (it then leaves the firewall alone). Leave both unset when clients connect directly.
 
 ---
 

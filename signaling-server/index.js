@@ -166,9 +166,19 @@ const io = new Server(server, {
   pingTimeout: 20000,
 });
 
+/**
+ * 어느 주소에서 듣고 방화벽을 열지. 리버스 프록시(nginx, Caddy) 뒤에서는 HOST=127.0.0.1로 두어
+ * 같은 컴퓨터의 프록시만 닿게 한다. 그때는 밖에서 올 접속이 없으므로 방화벽도 열지 않는다.
+ */
+function binding(env) {
+  const host = env.HOST || "0.0.0.0";
+  return { host, openFirewall: !["127.0.0.1", "::1", "localhost"].includes(host) };
+}
+
 function start() {
-  autoOpenFirewallPort(PORT);
-  server.listen(PORT, "0.0.0.0", () => {
+  const { host, openFirewall } = binding(process.env);
+  if (openFirewall) autoOpenFirewallPort(PORT);
+  server.listen(PORT, host, () => {
     const protocol = isHttps ? "https" : "http";
     const nets = os.networkInterfaces();
     const ips = [];
@@ -184,7 +194,9 @@ function start() {
     console.log(`  🚀 Yoonikon SyncLink Signaling Server v1.0.1 [${isHttps ? "WSS/HTTPS" : "WS/HTTP"}]`);
     console.log("=======================================================");
     console.log(`  📡 [Local Host]  ${protocol}://localhost:${PORT}`);
-    if (ips.length > 0) {
+    if (!openFirewall) {
+      console.log(`  [This PC only]  ${protocol}://${host}:${PORT} (리버스 프록시의 주소로 접속하세요)`);
+    } else if (ips.length > 0) {
       ips.forEach((ip) => {
         console.log(`  🌐 [Network IP]  ${protocol}://${ip}:${PORT}`);
       });
@@ -421,4 +433,4 @@ io.on("connection", (socket) => {
 
 if (require.main === module) start();
 
-module.exports = { server, io };
+module.exports = { server, io, binding };
